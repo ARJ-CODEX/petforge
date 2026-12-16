@@ -7,6 +7,8 @@
   const C = window.PetForgeCore;
   const esc = C.escapeHtml;
   const STORE_KEY = "petforge-v1";
+  const AUTO_BACKUP_KEY = "petforge-v1-auto-backup";
+  const CORRUPT_KEY = "petforge-v1-unreadable-backup";
   const $ = (sel, root) => (root || document).querySelector(sel);
 
   /* ---------- state ---------- */
@@ -24,21 +26,77 @@
     timers.clear();
   });
 
+  let loadWarning = "";
   function load() {
+    let raw = null;
     try {
-      const raw = localStorage.getItem(STORE_KEY);
+      raw = localStorage.getItem(STORE_KEY);
       if (!raw) return C.emptyState();
       return C.sanitizeState(JSON.parse(raw));
-    } catch (e) { return C.emptyState(); }
+    } catch (e) {
+      // Never silently discard unreadable data: preserve the raw copy so a
+      // later save cannot destroy the only version of the records.
+      if (raw) {
+        try { localStorage.setItem(CORRUPT_KEY, raw); } catch (ignored) {}
+        loadWarning = "Saved data could not be read and was preserved " +
+          "unchanged on this device. Export a backup, then re-import a " +
+          "known-good backup if you have one.";
+      }
+      return C.emptyState();
+    }
+  }
+  function showStorageAlert(message) {
+    const el = $("#storageAlert");
+    if (!el) return;
+    if (!message) { el.hidden = true; el.textContent = ""; return; }
+    el.hidden = false;
+    el.textContent = "";
+    const span = document.createElement("span");
+    span.textContent = message;
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "ghost-btn";
+    btn.textContent = "Export backup now";
+    btn.addEventListener("click", () =>
+      download("petforge-backup-" + C.todayStr() + ".json", C.exportBackup(state)));
+    el.append(span, btn);
   }
   function save() {
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify(state));
+      if (!loadWarning) showStorageAlert("");
+      scheduleNativeReminders(false);
       return true;
     } catch (e) {
-      toast("Storage is full. Export a backup, then remove large photos.");
+      // Persistent banner: a success toast must never hide a failed save.
+      showStorageAlert("Storage is full, so the latest change is NOT saved " +
+        "yet. Export a backup now, then remove large photos or old records.");
+      toast("Not saved: storage is full. Export a backup now.");
       return false;
     }
+  }
+  function snapshotState() { return JSON.parse(JSON.stringify(state)); }
+  function readAutoBackup() {
+    try {
+      const raw = localStorage.getItem(AUTO_BACKUP_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.state) return null;
+      return { savedAt: String(parsed.savedAt || ""),
+        label: String(parsed.label || "previous data"),
+        state: C.sanitizeState(parsed.state) };
+    } catch (e) { return null; }
+  }
+  function writeAutoBackup(label) {
+    try {
+      localStorage.setItem(AUTO_BACKUP_KEY, JSON.stringify(
+        { savedAt: new Date().toISOString(), label, state }));
+      return true;
+    } catch (e) { return false; }
+  }
+  function restoreSnapshot(snapshot, message) {
+    state = C.sanitizeState(snapshot);
+    route.petId = state.pets[0] ? state.pets[0].id : null;
+    save(); toast(message); go("today");
   }
   function petById(id) { return state.pets.find((p) => p.id === id) || null; }
   function currentPet() {
@@ -47,12 +105,29 @@
 
   /* ---------- toast ---------- */
   let toastTimer = null;
-  function toast(message) {
+  function toast(message, options) {
     const el = $("#toast");
-    el.textContent = message;
+    el.textContent = "";
+    const span = document.createElement("span");
+    span.textContent = message;
+    el.appendChild(span);
+    if (options && options.onAction) {
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "toast-action";
+      btn.textContent = options.actionLabel || "Undo";
+      btn.addEventListener("click", () => {
+        el.classList.remove("show"); options.onAction();
+      });
+      el.appendChild(btn);
+    }
     el.classList.add("show");
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = later(() => el.classList.remove("show"), 3400);
+    toastTimer = later(() => el.classList.remove("show"),
+      options && options.onAction ? 12000 : 3400);
+  }
+  function toastUndo(message, snapshot) {
+    toast(message, { actionLabel: "Undo",
+      onAction: () => restoreSnapshot(snapshot, "Undone. Previous data restored.") });
   }
 
   /* ---------- navigation ---------- */
@@ -357,7 +432,10 @@
     } else if (tab === "medicines") {
       html += addRecordBtn("medicines", "Medicines");
       html += pet.medicines.length ? pet.medicines.map((m) => {
-        const adh = C.adherence(m, today, 30);
+        const now = new Date();
+        const adh = C.adherence(m, today, 30,
+          String(now.getHours()).padStart(2, "0") + ":" +
+          String(now.getMinutes()).padStart(2, "0"));
         const left = C.stockDaysLeft(m);
         const detail = (m.dose ? m.dose + " · " : "") + m.times.join(", ") +
           (m.everyDays > 1 ? " · every " + m.everyDays + " days" : " · daily") +
@@ -381,7 +459,7 @@
           '<div class="stat"><div class="num">' + esc(C.formatWeight(ws.latest.kg, unit)) +
           '</div><div class="lbl">Latest · ' + esc(ws.latest.date) + "</div></div>" +
           '<div class="stat"><div class="num">' +
-          (ws.prev ? (ws.change > 0 ? "+" : "") + esc(C.formatWeight(Math.abs(ws.change), unit)) : "—") +
+          (ws.prev ? (ws.change > 0 ? "+" : ws.change < 0 ? "−" : "") + esc(C.formatWeight(Math.abs(ws.change), unit)) : "—") +
           '</div><div class="lbl">Change since previous</div></div>' +
           '<div class="stat"><div class="num">' + (ws.percent > 0 ? "+" : "") + ws.percent +
           '%</div><div class="lbl">Total change · ' + ws.count + " weigh-ins</div></div></div>";
@@ -537,12 +615,15 @@
       '<button type="button" class="primary-btn" data-action="export-backup">Export backup</button>' +
       '<button type="button" class="ghost-btn" data-action="import-backup">Import backup</button></p>' +
       '<input type="file" id="importFile" accept="application/json,.json" hidden aria-label="Choose backup file">' +
-      '<p class="small faint">Export a backup before changing devices or reinstalling.</p></div>' +
+      '<p class="small faint">Export a backup before changing devices or reinstalling. ' +
+      "Before an import, sample load, or delete-all, PetForge keeps one automatic " +
+      "backup of the previous data on this device.</p>" +
+      autoBackupHtml() + storageUsageHtml() + "</div>" +
 
       '<div class="card"><h3>PetForge Pro ' + (pro ? '<span class="pro-badge">ACTIVE</span>' : "") + "</h3>" +
-      '<p class="muted">The free version is complete for record keeping: unlimited pets, vaccines, ' +
+      '<p class="muted">The free version is complete for record keeping: up to 60 pets, vaccines, ' +
       "medicines, weight, feeding, appointments, health, documents, expenses, reminders, search, " +
-      "backup, and emergency summaries.</p>" +
+      "backup, and emergency summaries (up to " + C.LIMITS.pets + " pets).</p>" +
       "<p class=\"muted\">Pro is planned to add multi-device sync, family sharing, vet-ready PDF " +
       "reports, and priority support. When Pro is available through official A.R.J channels, " +
       "activate it here with the license key you receive. This build contains no payment " +
@@ -564,6 +645,28 @@
       "</div><br>" + disclaimerHtml() +
       '<p class="small faint">PetForge · FORGE · by A.R.J · github.com/ARJ-CODEX · ' +
       "Proprietary A.R.J License. Works offline; data stays on this device.</p>";
+  }
+
+  function autoBackupHtml() {
+    const backup = readAutoBackup();
+    if (!backup) return "";
+    const sum = C.stateSummary(backup.state);
+    return '<p class="small muted">Automatic backup available: ' +
+      esc(backup.label) + " · " + sum.petCount + " pet(s), " +
+      sum.totalRecords + " record(s)" +
+      (backup.savedAt ? " · " + esc(backup.savedAt.slice(0, 10)) : "") +
+      '.</p><p><button type="button" class="ghost-btn" ' +
+      'data-action="restore-auto-backup">Restore automatic backup</button></p>';
+  }
+  function storageUsageHtml() {
+    let bytes = 0;
+    try { bytes = (localStorage.getItem(STORE_KEY) || "").length; } catch (e) {}
+    const sum = C.stateSummary(state);
+    return '<p class="small faint">On-device storage in use: about ' +
+      Math.max(1, Math.round(bytes / 1024)) + " KB · " + sum.photoCount +
+      " photo(s) · limits: " + C.LIMITS.pets + " pets, " +
+      C.LIMITS.recordsPerPet + " records per pet per type. " +
+      "Export a backup before storage fills up.</p>";
   }
 
   /* ---------- render ---------- */
@@ -668,7 +771,7 @@
     const el = openModal(
       '<div class="modal-head"><h2>' + esc(title) + "</h2>" +
       '<button type="button" class="icon-btn" data-close aria-label="Close">✕</button></div>' +
-      '<p class="muted">' + esc(text) + "</p>" +
+      '<p class="muted confirm-text">' + esc(text) + "</p>" +
       '<div class="modal-actions"><button type="button" class="ghost-btn" data-close>Cancel</button>' +
       '<button type="button" class="primary-btn" data-confirm>' + esc(confirmLabel) +
       "</button></div>", { label: title });
@@ -703,7 +806,10 @@
         '<input type="file" id="' + id + '" accept="image/png,image/jpeg,image/webp,image/gif">' +
         '<input type="hidden" name="' + field.name + '" value="">' +
         (value ? '<img class="photo-preview" data-photo-preview src="' + value + '" alt="">' : "") +
-        '<p class="small faint">JPG, PNG, WebP, or GIF. Reduced automatically.</p></div>';
+        '<p><button type="button" class="ghost-btn" data-remove-photo' +
+        (value ? "" : " hidden") + '>Remove photo</button></p>' +
+        '<p class="small faint">JPG, PNG, WebP, or GIF. Reduced automatically ' +
+        'to save storage; animated GIFs keep the first frame.</p></div>';
     }
     const inputType = { date: "date", time: "time", number: "number",
       tel: "tel", text: "text" }[field.type] || "text";
@@ -746,15 +852,23 @@
       b.addEventListener("click", () => closeModal(false)));
     const deleteBtn = el.querySelector("[data-delete]");
     if (deleteBtn) deleteBtn.addEventListener("click", () => {
-      openConfirm("Delete this record?", "This cannot be undone.",
+      openConfirm("Delete this record?", "You can undo right after deleting.",
         "Delete", () => { closeModal(true); config.onDelete(); });
     });
     const photoInput = form.querySelector('input[type="file"]');
+    const removePhotoBtn = form.querySelector("[data-remove-photo]");
+    if (removePhotoBtn) removePhotoBtn.addEventListener("click", () => {
+      photoValue = ""; dirty = true;
+      const preview = form.querySelector("[data-photo-preview]");
+      if (preview) preview.remove();
+      removePhotoBtn.hidden = true;
+      if (photoInput) photoInput.value = "";
+    });
     if (photoInput) {
       photoInput.addEventListener("change", () => {
         const file = photoInput.files && photoInput.files[0];
         if (!file) return;
-        downscalePhoto(file, (dataUrl, error) => {
+        downscalePhoto(file, config.photoMaxDim || 640, (dataUrl, error) => {
           if (error) { showError(error); return; }
           photoValue = dataUrl; dirty = true;
           let preview = form.querySelector("[data-photo-preview]");
@@ -765,6 +879,7 @@
             photoInput.after(preview);
           }
           preview.src = dataUrl;
+          if (removePhotoBtn) removePhotoBtn.hidden = false;
         });
       });
     }
@@ -794,7 +909,7 @@
       closeModal(true);
     });
   }
-  function downscalePhoto(file, done) {
+  function downscalePhoto(file, maxDim, done) {
     if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
       done("", "Choose a JPG, PNG, WebP, or GIF image."); return;
     }
@@ -803,13 +918,26 @@
     const img = new Image();
     img.onload = () => {
       URL.revokeObjectURL(url);
-      const max = 640;
-      const scale = Math.min(1, max / Math.max(img.width, img.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-      done(canvas.toDataURL("image/jpeg", 0.82), "");
+      // Shrink until the stored photo stays within a bounded budget, so a
+      // few photos cannot silently exhaust on-device storage.
+      let max = maxDim || 640, dataUrl = "";
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#14141d";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        dataUrl = canvas.toDataURL("image/jpeg", attempt < 2 ? 0.82 : 0.68);
+        if (dataUrl.length <= 420000) break;
+        max = Math.round(max * 0.72);
+      }
+      if (dataUrl.length > C.LIMITS.photoBytes) {
+        done("", "That photo is still too large after reduction."); return;
+      }
+      done(dataUrl, "");
     };
     img.onerror = () => { URL.revokeObjectURL(url); done("", "That image could not be read."); };
     img.src = url;
@@ -847,7 +975,14 @@
         { name: "notes", label: "Notes", type: "textarea" }
       ],
       onSave: (v) => {
+        if (v.birthDate && v.birthDate > C.todayStr())
+          return "Birth date cannot be in the future.";
+        if (v.birthDate && v.adoptionDate && v.adoptionDate < v.birthDate)
+          return "Adoption date cannot be before the birth date.";
         if (isNew) {
+          if (state.pets.length >= C.LIMITS.pets)
+            return "PetForge keeps up to " + C.LIMITS.pets +
+              " pets on this device. Export a backup before removing one.";
           const created = C.sanitizePet(Object.assign({}, v, { id: C.uid("pet") }));
           if (!created) return "Please enter a name.";
           state.pets.push(created);
@@ -862,8 +997,10 @@
         return "";
       },
       onDelete: isNew ? null : () => {
+        const snapshot = snapshotState();
         state.pets = state.pets.filter((p) => p.id !== pet.id);
-        save(); toast(pet.name + " deleted."); go("pets", null);
+        save(); go("pets", null);
+        toastUndo(pet.name + " deleted.", snapshot);
       }
     });
   }
@@ -944,10 +1081,29 @@
       values.weightValue = state.settings.weightUnit === "lb"
         ? Math.round(C.kgToLb(record.kg) * 100) / 100 : record.kg;
     openForm({
+      photoMaxDim: kind === "documents" ? 1280 : 640,
       title: (isNew ? "Add " : "Edit ") + schema.label + " · " + pet.name,
       saveLabel: isNew ? "Add" : "Save",
       values, fields: schema.fields,
       onSave: (v) => {
+        if (isNew && pet[kind].length >= C.LIMITS.recordsPerPet)
+          return "This pet already has the maximum " + C.LIMITS.recordsPerPet +
+            " records of this type. Export a backup before removing old ones.";
+        if (kind === "vaccines" && v.dateGiven && v.nextDue && v.nextDue < v.dateGiven)
+          return "Next due date cannot be before the date given.";
+        if (kind === "medicines") {
+          if (v.endDate && v.startDate && v.endDate < v.startDate)
+            return "End date cannot be before the start date.";
+          const every = Number(v.everyDays);
+          if (!Number.isInteger(every) || every < 1 || every > 365)
+            return "Repeat interval must be a whole number of days, 1 to 365.";
+          if (v.stock !== "" && (!Number.isInteger(Number(v.stock)) || Number(v.stock) < 0))
+            return "Doses remaining must be a whole number, zero or more.";
+        }
+        if (kind === "weights" && v.date > C.todayStr())
+          return "Weigh-in date cannot be in the future.";
+        if (kind === "conditions" && v.since && v.since > C.todayStr())
+          return "Known-since date cannot be in the future.";
         const data = Object.assign({}, record || {}, v);
         if (kind === "medicines" || kind === "feedings") {
           data.times = parseTimes(v.times);
@@ -960,13 +1116,16 @@
           const value = parseFloat(v.weightValue);
           if (!Number.isFinite(value) || value <= 0)
             return "Enter a weight greater than zero.";
-          data.kg = state.settings.weightUnit === "lb" ? C.lbToKg(value) : value;
+          // Saving an unchanged lb value must not drift the stored kg.
+          data.kg = record && value === values.weightValue ? record.kg
+            : state.settings.weightUnit === "lb" ? C.lbToKg(value) : value;
+          if (data.kg > 2000) return "Enter a weight of 2000 kg or less.";
           delete data.weightValue;
         }
         if (kind === "expenses") {
           data.amount = parseFloat(v.amount);
-          if (!Number.isFinite(data.amount) || data.amount < 0)
-            return "Enter an amount of zero or more.";
+          if (!Number.isFinite(data.amount) || data.amount < 0 || data.amount > 100000000)
+            return "Enter an amount between zero and 100,000,000.";
         }
         if (isNew) data.id = C.uid(kind.slice(0, 4));
         const probe = C.sanitizePet(Object.assign({}, pet,
@@ -979,8 +1138,10 @@
         return "";
       },
       onDelete: isNew ? null : () => {
+        const snapshot = snapshotState();
         pet[kind] = pet[kind].filter((r) => r.id !== record.id);
-        save(); toast("Deleted."); render();
+        save(); render();
+        toastUndo("Record deleted.", snapshot);
       }
     });
   }
@@ -996,23 +1157,37 @@
   }
 
   /* ---------- notifications (local only) ---------- */
-  function scheduleNativeReminders() {
+  let nativeScheduleTimer = null;
+  function scheduleNativeReminders(requestPermission) {
     try {
       const cap = window.Capacitor;
       const plugin = cap && cap.Plugins && cap.Plugins.LocalNotifications;
       if (!plugin) return;
-      const reminders = C.collectReminders(state, C.todayStr())
-        .filter((r) => r.days >= 0).slice(0, 30);
-      plugin.requestPermissions().then((perm) => {
-        if (perm.display !== "granted") return;
-        return plugin.cancel({ notifications: reminders.map((_, i) => ({ id: 1000 + i })) })
-          .catch(() => {})
-          .then(() => plugin.schedule({ notifications: reminders.map((r, i) => {
-            const when = new Date(r.date + "T" + (r.time || "09:00") + ":00");
-            return { id: 1000 + i, title: "PetForge: " + r.petName,
-              body: r.title + " — " + r.label, schedule: { at: when } };
-          }).filter((n) => n.schedule.at > new Date()) }));
-      }).catch(() => {});
+      if (nativeScheduleTimer) clearTimeout(nativeScheduleTimer);
+      nativeScheduleTimer = later(() => {
+        const reminders = C.collectReminders(state, C.todayStr())
+          .filter((r) => r.days >= 0).slice(0, 30);
+        const permission = requestPermission
+          ? plugin.requestPermissions()
+          : (plugin.checkPermissions ? plugin.checkPermissions()
+             : Promise.resolve({ display: "denied" }));
+        permission.then((perm) => {
+          if (perm.display !== "granted") return;
+          // Cancel every id we may ever have used, so stale reminders for
+          // deleted or rescheduled records cannot fire later.
+          const allIds = Array.from({ length: 30 }, (_, i) => ({ id: 1000 + i }));
+          return plugin.cancel({ notifications: allIds }).catch(() => {})
+            .then(() => plugin.schedule({ notifications: reminders.map((r, i) => {
+              // Warn the day before at 09:00 local time when possible,
+              // otherwise on the due date at its time (or 09:00).
+              const dayBefore = new Date(C.addDays(r.date, -1) + "T09:00:00");
+              const dueAt = new Date(r.date + "T" + (r.time || "09:00") + ":00");
+              const when = dayBefore > new Date() ? dayBefore : dueAt;
+              return { id: 1000 + i, title: "PetForge: " + r.petName,
+                body: r.title + " — " + r.label, schedule: { at: when } };
+            }).filter((n) => n.schedule.at > new Date()) }));
+        }).catch(() => {});
+      }, 250);
     } catch (e) { /* native bridge unavailable; in-app reminders still work */ }
   }
   function notifyNow(title, body) {
@@ -1055,8 +1230,14 @@
         current === "missed" ? "skipped" : "";
       btn.classList.add("success-pop");
       C.setDose(med, today, btn.dataset.time, next);
-      if (next === "given" && typeof med.stock === "number" && med.stock > 0)
-        med.stock = Math.max(0, med.stock - 1);
+      // Stock follows the transition, so cycling Given -> Missed -> Given
+      // cannot drain stock more than once for the same dose.
+      if (typeof med.stock === "number") {
+        if (next === "given" && current !== "given")
+          med.stock = Math.max(0, med.stock - 1);
+        else if (current === "given" && next !== "given")
+          med.stock = med.stock + 1;
+      }
       save(); render();
       toast(next ? med.name + " marked " + next + "." : "Dose cleared.");
     }
@@ -1074,15 +1255,35 @@
     }
     else if (action === "load-sample") {
       const load = () => {
+        const snapshot = snapshotState();
+        writeAutoBackup("data before sample pets");
         state = C.sampleState(C.todayStr());
         route.petId = state.pets[0] ? state.pets[0].id : null;
-        save(); toast("Sample pets loaded."); go("today");
+        save(); go("today");
+        toastUndo("Sample pets loaded.", snapshot);
       };
       if (state.pets.length)
         openConfirm("Load sample pets?",
           "This replaces your current pets and records. Export a backup first if needed.",
           "Replace with samples", load);
       else load();
+    }
+    else if (action === "restore-auto-backup") {
+      const backup = readAutoBackup();
+      if (!backup) { toast("No automatic backup is available."); return; }
+      const sum = C.stateSummary(backup.state);
+      openConfirm("Restore automatic backup?",
+        "Restore " + sum.petCount + " pet(s) and " + sum.totalRecords +
+        " record(s) from the automatic backup (" + backup.label + ")?\n" +
+        "Current data becomes the new automatic backup, so this can be reversed.",
+        "Restore backup", () => {
+          const snapshot = snapshotState();
+          writeAutoBackup("data before restoring automatic backup");
+          state = backup.state;
+          route.petId = state.pets[0] ? state.pets[0].id : null;
+          save(); go("today");
+          toastUndo("Automatic backup restored.", snapshot);
+        });
     }
     else if (action === "export-backup") {
       download("petforge-backup-" + C.todayStr() + ".json", C.exportBackup(state));
@@ -1118,7 +1319,7 @@
       save(); toast("Preferences saved."); render();
     }
     else if (action === "enable-notifications") {
-      scheduleNativeReminders();
+      scheduleNativeReminders(true);
       const status = $("#notifStatus");
       if (window.petforgeDesktop) {
         notifyNow("PetForge", "Notifications are on. Reminders stay on this device.");
@@ -1154,8 +1355,11 @@
       openConfirm("Delete all data?",
         "Every pet and record on this device will be permanently deleted.",
         "Delete everything", () => {
+          const snapshot = snapshotState();
+          writeAutoBackup("data before delete-all");
           state = C.emptyState(); route.petId = null;
-          save(); toast("All data deleted."); go("today");
+          save(); go("today");
+          toastUndo("All data deleted.", snapshot);
         });
     }
   });
@@ -1168,13 +1372,37 @@
     file.text().then((text) => {
       const result = C.importBackup(text);
       if (!result.ok) { toast(result.error); return; }
+      const incoming = result.summary;
+      const current = C.stateSummary(state);
+      const names = incoming.petNames.slice(0, 6).join(", ") +
+        (incoming.petNames.length > 6 ? ", and " +
+          (incoming.petNames.length - 6) + " more" : "");
       openConfirm("Import backup?",
-        "Import " + result.petCount + " pet(s) and replace current data?" +
-        (result.dropped ? " " + result.dropped + " invalid pet record(s) will be skipped." : ""),
+        "Backup contains " + incoming.petCount + " pet(s)" +
+        (names ? " (" + names + ")" : "") + ", " + incoming.totalRecords +
+        " record(s), and " + incoming.photoCount + " photo(s)" +
+        (result.exportedAt ? ", exported " + result.exportedAt.slice(0, 10) : "") +
+        ".\nCurrent data: " + current.petCount + " pet(s), " +
+        current.totalRecords + " record(s). Import replaces it." +
+        (result.dropped ? "\n" + result.dropped +
+          " invalid pet(s) will be skipped." : "") +
+        (result.droppedRecords ? "\n" + result.droppedRecords +
+          " invalid record(s) will be skipped." : "") +
+        (incoming.photoBytes > 3500000
+          ? "\nWarning: this backup has many photos and may exceed " +
+            "on-device storage; PetForge will warn if it cannot save."
+          : "") +
+        "\nAn automatic backup of current data is kept on this device, " +
+        "and you can undo right after importing.",
         "Import and replace", () => {
+          const snapshot = snapshotState();
+          const backedUp = writeAutoBackup("data before backup import");
           state = result.state;
           route.petId = state.pets[0] ? state.pets[0].id : null;
-          save(); toast("Backup imported."); go("today");
+          const saved = save(); go("today");
+          if (saved) toastUndo("Backup imported." +
+            (backedUp ? "" : " Automatic backup could not be stored; undo is still available now."),
+            snapshot);
         });
     }).catch(() => toast("That file could not be read."));
   });
@@ -1211,18 +1439,21 @@
         if (appPlugin.exitApp) appPlugin.exitApp();
       });
       appPlugin.addListener("appStateChange", (s) => {
-        if (s && s.isActive) { render(); scheduleNativeReminders(); }
+        if (s && s.isActive) { render(); scheduleNativeReminders(false); }
       });
     }
   } catch (e) { /* not running under Capacitor */ }
-  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol) &&
+      !(window.Capacitor && window.Capacitor.isNativePlatform &&
+        window.Capacitor.isNativePlatform())) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
 
   /* ---------- init ---------- */
   if (state.pets.length) route.petId = state.pets[0].id;
   render();
-  scheduleNativeReminders();
+  if (loadWarning) showStorageAlert(loadWarning);
+  scheduleNativeReminders(false);
   const urgent = C.collectReminders(state, C.todayStr())
     .filter((r) => r.state === "overdue" || r.state === "due");
   if (urgent.length && "Notification" in window &&

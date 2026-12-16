@@ -9,7 +9,7 @@
     ]},
     { title: "Adding your first pet", body: [
       "Tap + Add pet. Only the name is required; add species, breed, birth date, microchip number, photo, veterinarian, and emergency contact whenever you like.",
-      "Use the pet switcher chips at the top of Today and the pet page to move between pets. You can keep many pets; there is no limit in the free version.",
+      "Use the pet switcher chips at the top of Today and the pet page to move between pets. You can keep many pets; the free version keeps up to 60 pets.",
       "Open a pet, then use the tabs: Overview, Vaccines, Medicine, Weight, Food, Appointments, Health, Documents, and Expenses. Every tab has its own Add button, and every record can be edited or deleted."
     ]},
     { title: "Today and reminders", body: [
@@ -51,11 +51,11 @@
     ]},
     { title: "Backup, import, and data safety", body: [
       "Settings, then Export backup, saves one JSON file with all pets and records. Store it somewhere safe; it contains your pet records and photos.",
-      "Import backup reads a PetForge backup file, validates every record, and replaces current data only after you confirm. Invalid or hostile records are dropped, never executed.",
+      "Import backup reads a PetForge backup file, validates every record, and shows a preview (pets, records, photos, and anything invalid that will be skipped) before replacing current data. Invalid or hostile records are dropped, never executed. Before an import, sample load, or delete-all, PetForge keeps one automatic backup of the previous data on the device (Settings, Restore automatic backup), and you can undo right after importing or deleting a pet or record.",
       "Because data lives on the device, export a backup before changing phones or reinstalling. Clearing the app's storage deletes local records."
     ]},
     { title: "PetForge Pro", body: [
-      "The free version is complete for record keeping: unlimited pets, vaccines, medicines, weight, feeding, appointments, health, documents, expenses, reminders, search, backup, and emergency summaries.",
+      "The free version is complete for record keeping: up to 60 pets, vaccines, medicines, weight, feeding, appointments, health, documents, expenses, reminders, search, backup, and emergency summaries.",
       "Pro is planned to add multi-device sync, family sharing, vet-ready PDF reports, and priority support. When Pro is available through official A.R.J channels, you activate it in Settings with the license key you receive. This build contains no payment processing and will never ask for card details."
     ]},
     { title: "Navigation and accessibility", body: [
@@ -64,7 +64,7 @@
     ]},
     { title: "Troubleshooting", body: [
       "A reminder looks wrong: check the next due date on the vaccine, the appointment status, and the medicine start date and repeat interval.",
-      "A photo will not attach: use a JPG, PNG, WebP, or GIF image. Very large photos are reduced automatically; if storage is full, export a backup and remove old document photos.",
+      "A photo will not attach: use a JPG, PNG, WebP, or GIF image. Very large photos are reduced automatically and can be removed from the edit form; if storage is full, PetForge shows a persistent warning, so export a backup and remove old document photos. Settings shows how much on-device storage is in use.",
       "Data seems missing after an update: import your most recent backup from Settings. If you never exported one, check whether the app data was cleared by the operating system.",
       "Notifications do not arrive: allow notifications for PetForge in your device settings, and open the app once so reminders can be scheduled."
     ]},

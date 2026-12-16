@@ -9,39 +9,23 @@ veterinarian, and its copy says so plainly.
 Current pet-care apps converge on the same core: medication schedules with
 dose checklists, vaccination records with next-due reminders, vet visit
 history, weight charts, feeding logs, documents, expenses, and an emergency
-card. Examples reviewed:
-
-- PetHealth (App Store listing): medication schedules (daily, twice daily,
-  weekly, as needed), one-tap dose logging (Taken / Missed / Skipped),
-  adherence, refill alerts, vaccine batch numbers, weight charts in kg and
-  lb, food log.
-  https://apps.apple.com/lr/app/pethealth-dog-cat-tracker/id6761989052
-- Pet Care Reminder: today dashboard, medication courses with pause/complete,
-  supply and refill tracking, weight with body condition, health passport
-  documents, vaccination certificates with next-dose reminders.
-  https://apps.apple.com/st/app/pet-care-reminder-dog-cat/id6444908248
-- Pidoy: multi-species records, dose times, overdue / due-soon / upcoming
-  vaccine states, weight chart ranges, feeding with food-bag tracking,
-  on-device reminders, and an explicit "does not give veterinary advice"
-  disclaimer. https://apps.apple.com/au/app/pidoy-pet-health-care-tracker/id6766464693
-- Petfolio: unified calendar of vaccines, medicines, and visits; several
-  doses a day each with its own reminder; weight charts; care journal.
-  https://apps.apple.com/rw/app/petfolio-pet-care/id6764127493
-- Pet Health+ (pethealthplus.app): today view with overdue / due / this week,
-  emergency card, expense tracking, and a Pro tier that paywalls medications,
-  weight, and expenses. https://pethealthplus.app/
-- Pawly (Google Play): medical record timeline, prevention plan, treatment
-  courses with per-dose reminders, weight and body-condition tracking, and a
-  "does not replace your veterinarian" disclaimer.
-  https://play.google.com/store/apps/details?id=com.pawly
+card. Common patterns observed across current pet-care record apps include
+medication schedules (daily, twice daily, weekly, as needed) with one-tap
+dose logging (Given / Missed / Skipped), adherence and refill alerts,
+vaccine batch numbers and next-dose reminders, weight charts in kg and lb,
+food and feeding logs, health-passport documents and certificates, unified
+calendars of vaccines/medicines/visits, emergency cards, expense tracking,
+on-device reminders, and explicit "does not replace your veterinarian"
+disclaimers. Several comparable apps paywall medicines, weight, or expenses
+behind a Pro tier.
 
 Decisions taken from this review:
 
 1. Dose state is a first-class checklist (Given / Missed / Skipped) with
-   adherence and stock/refill estimation, matching the strongest competitors.
+   adherence and stock/refill estimation, matching the strongest comparable apps.
 2. Reminder states are explicit and ordered: overdue, due today, due soon,
    with a configurable window.
-3. Unlike competitors that paywall medicines, weight, and expenses, PetForge
+3. Unlike comparable apps that paywall medicines, weight, and expenses, PetForge
    keeps the complete record-keeping feature set free; Pro is reserved for
    sync, sharing, PDF reports, and support.
 4. No health score, symptom interpretation, or AI advice: those cross into

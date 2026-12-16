@@ -18,7 +18,7 @@ advice for vaccination schedules, medicines, doses, and diet.
 
 - **Multiple pet profiles** — photo, species, breed, sex, birth and adoption
   dates, color, microchip number, neutered status, veterinarian, and emergency
-  contact. No pet limit in the free version.
+  contact. Up to 60 pets in the free version.
 - **Today** — overdue and due items first, today's medicine dose checklist
   (Given / Missed / Skipped), today's feedings, and what is coming up.
 - **Vaccinations** — date given, next due date, clinic, and batch number, with
@@ -41,7 +41,9 @@ advice for vaccination schedules, medicines, doses, and diet.
 - **Search** — across every pet and record.
 - **Emergency summary** — copy, download, or print a one-page summary for a
   pet sitter, boarding kennel, or emergency clinic.
-- **Backup** — export and import one validated JSON backup file.
+- **Backup** — export and import one validated JSON backup file, with an
+  import preview, an automatic on-device backup before replacing data, and
+  undo after import, sample load, delete-all, and record or pet deletion.
 - **Guide** — a complete user guide inside the app and in `GUIDE.md`.
 - **PetForge Pro** — entitlement and license-key architecture is built in.
   The free version is complete for record keeping. Pro is planned to add
@@ -52,8 +54,10 @@ advice for vaccination schedules, medicines, doses, and diet.
 ## Install
 
 - **Android:** build the APK with the GitHub Actions workflow in
-  `.github/workflows/android.yml` (Capacitor), or run the steps in
-  `mobile/README` notes below. The debug APK is installable directly; a
+  `.github/workflows/android.yml` (Capacitor), or locally with
+  `cd mobile && npm install && npm run stage && npx cap add android &&
+  npx cap sync android`, then build in Android Studio or with Gradle.
+  The debug APK is installable directly; a
   release build requires your own signing key.
 - **Windows:** build the NSIS installer and portable executable with
   `.github/workflows/windows.yml` (Electron + electron-builder), or locally:
@@ -102,3 +106,7 @@ advice for vaccination schedules, medicines, doses, and diet.
 
 Proprietary A.R.J License. Copyright (c) A.R.J. All rights reserved. See
 `LICENSE`. Official home: https://github.com/ARJ-CODEX
+
+Because the license is proprietary, PetForge is not eligible for the main
+F-Droid repository, which requires free and open-source licensing; no
+F-Droid metadata is shipped, to avoid implying otherwise.

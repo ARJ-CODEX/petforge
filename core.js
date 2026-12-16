@@ -8,7 +8,7 @@
   const LIMITS = {
     pets: 60, recordsPerPet: 4000, doseLogPerMed: 2000,
     name: 80, short: 120, long: 4000, photoBytes: 900000,
-    importBytes: 12000000
+    importBytes: 32000000
   };
   const SPECIES = ["Dog", "Cat", "Bird", "Rabbit", "Fish", "Reptile",
     "Small mammal", "Horse", "Other"];
@@ -51,8 +51,11 @@
   /* ---------- dates (local, YYYY-MM-DD) ---------- */
   function isDateStr(v) {
     if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
-    const d = parseDate(v);
-    return !!d && formatDate(d) === v;
+    const year = +v.slice(0, 4), month = +v.slice(5, 7), day = +v.slice(8, 10);
+    if (month < 1 || month > 12 || day < 1) return false;
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return day <= daysInMonth[month - 1];
   }
   function parseDate(v) {
     if (typeof v !== "string") return null;
@@ -86,9 +89,12 @@
     if (days < 14) return days + (days === 1 ? " day" : " days") + " old";
     if (days < 84) return Math.floor(days / 7) + " weeks old";
     const birth = parseDate(birthDate), now = parseDate(today || todayStr());
+    // A Feb 29 birthday is observed on Feb 28 in non-leap years.
+    const birthDay = birth.getMonth() === 1 && birth.getDate() === 29 &&
+      new Date(now.getFullYear(), 1, 29).getMonth() !== 1 ? 28 : birth.getDate();
     let years = now.getFullYear() - birth.getFullYear();
     let months = now.getMonth() - birth.getMonth();
-    if (now.getDate() < birth.getDate()) months--;
+    if (now.getDate() < birthDay) months--;
     if (months < 0) { years--; months += 12; }
     if (years < 1) return months + (months === 1 ? " month" : " months") + " old";
     return years + (years === 1 ? " year" : " years") +
@@ -128,13 +134,14 @@
   }
   function sanitizeDoseLog(list) {
     if (!Array.isArray(list)) return [];
-    const out = [];
+    const bySlot = new Map();
     for (const e of list.slice(-LIMITS.doseLogPerMed)) {
       if (!isObj(e) || !isDateStr(e.date)) continue;
-      out.push({ date: e.date, time: isTimeStr(e.time) ? e.time : "",
-        status: ["given", "missed", "skipped"].includes(e.status) ? e.status : "given" });
+      const entry = { date: e.date, time: isTimeStr(e.time) ? e.time : "",
+        status: ["given", "missed", "skipped"].includes(e.status) ? e.status : "given" };
+      bySlot.set(entry.date + " " + entry.time, entry); // last entry wins
     }
-    return out;
+    return Array.from(bySlot.values());
   }
   function sanitizeMedicine(r) {
     if (!isObj(r) || !str(r.name)) return null;
@@ -146,7 +153,7 @@
       times, everyDays: Math.round(num(r.everyDays, 1, 365, 1)),
       startDate: isDateStr(r.startDate) ? r.startDate : todayStr(),
       endDate: isDateStr(r.endDate) ? r.endDate : "",
-      stock: r.stock === "" || r.stock == null ? "" : num(r.stock, 0, 100000, ""),
+      stock: r.stock === "" || r.stock == null ? "" : Math.round(num(r.stock, 0, 100000, "")),
       active: r.active !== false,
       doseLog: sanitizeDoseLog(r.doseLog)
     });
@@ -162,9 +169,13 @@
     if (!isObj(r) || !str(r.food)) return null;
     let times = Array.isArray(r.times) ? r.times.filter(isTimeStr) : [];
     times = Array.from(new Set(times)).sort().slice(0, 8);
-    const log = Array.isArray(r.log) ? r.log.slice(-LIMITS.doseLogPerMed)
-      .filter((e) => isObj(e) && isDateStr(e.date))
-      .map((e) => ({ date: e.date, time: isTimeStr(e.time) ? e.time : "" })) : [];
+    const logMap = new Map();
+    if (Array.isArray(r.log)) for (const e of r.log.slice(-LIMITS.doseLogPerMed)) {
+      if (!isObj(e) || !isDateStr(e.date)) continue;
+      const entry = { date: e.date, time: isTimeStr(e.time) ? e.time : "" };
+      logMap.set(entry.date + " " + entry.time, entry);
+    }
+    const log = Array.from(logMap.values());
     return Object.assign(baseRecord(r, "feed"), {
       food: str(r.food), amount: str(r.amount, 60), times, log
     });
@@ -194,13 +205,17 @@
       date: isDateStr(r.date) ? r.date : "", photo: safePhoto(r.photo)
     });
   }
+  function roundMoney(amount) {
+    // Decimal-string shift so 1.005 rounds to 1.01 despite binary floats.
+    return Number(Math.round(amount + "e2") + "e-2");
+  }
   function sanitizeExpense(r) {
     if (!isObj(r) || !isDateStr(r.date)) return null;
     const rawAmount = typeof r.amount === "number" ? r.amount : parseFloat(r.amount);
     if (!Number.isFinite(rawAmount) || rawAmount < 0) return null;
     const amount = Math.min(100000000, rawAmount);
     return Object.assign(baseRecord(r, "exp"), {
-      date: r.date, amount: Math.round(amount * 100) / 100,
+      date: r.date, amount: roundMoney(amount),
       category: EXPENSE_CATEGORIES.includes(r.category) ? r.category : "Other",
       description: str(r.description, 300)
     });
@@ -284,18 +299,27 @@
     return entry ? entry.status : "";
   }
   function setDose(med, dateStr, time, status) {
+    // Lightweight update: the log is already sanitized, so re-validating
+    // every entry on each tap would make long histories sluggish.
     med.doseLog = med.doseLog.filter((e) => !(e.date === dateStr && e.time === time));
-    if (status) med.doseLog.push({ date: dateStr, time, status });
-    med.doseLog = sanitizeDoseLog(med.doseLog);
+    if (["given", "missed", "skipped"].includes(status) && isDateStr(dateStr))
+      med.doseLog.push({ date: dateStr, time: isTimeStr(time) ? time : "", status });
+    if (med.doseLog.length > LIMITS.doseLogPerMed)
+      med.doseLog = med.doseLog.slice(-LIMITS.doseLogPerMed);
     return med;
   }
-  function adherence(med, today, windowDays) {
+  function adherence(med, today, windowDays, nowTime) {
     const end = today || todayStr();
     const start = addDays(end, -((windowDays || 30) - 1));
+    // History counts even while paused; only the active flag is ignored.
+    const probe = Object.assign({}, med, { active: true });
     let scheduled = 0, given = 0;
     for (let d = start; d <= end; d = addDays(d, 1)) {
-      if (!medicineDueOn(med, d)) continue;
+      if (!medicineDueOn(probe, d)) continue;
       for (const t of med.times) {
+        // A dose later today is not yet due, unless already recorded.
+        if (d === end && isTimeStr(nowTime) && t > nowTime &&
+            !doseStatus(med, d, t)) continue;
         scheduled++;
         if (doseStatus(med, d, t) === "given") given++;
       }
@@ -403,6 +427,7 @@
   function lbToKg(lb) { return lb / 2.2046226218; }
   function formatWeight(kg, unit) {
     if (unit === "lb") return (Math.round(kgToLb(kg) * 100) / 100) + " lb";
+    if (kg > 0 && kg < 0.1) return Math.round(kg * 1000) + " g";
     return (Math.round(kg * 1000) / 1000) + " kg";
   }
 
@@ -418,7 +443,7 @@
       if (e.date.slice(0, 4) === year) yearTotal += e.amount;
       byCategory[e.category] = (byCategory[e.category] || 0) + e.amount;
     }
-    const round = (n) => Math.round(n * 100) / 100;
+    const round = roundMoney;
     for (const k of Object.keys(byCategory)) byCategory[k] = round(byCategory[k]);
     return { total: round(total), monthTotal: round(monthTotal),
       yearTotal: round(yearTotal), byCategory, count: pet.expenses.length };
@@ -512,7 +537,32 @@
     const clean = sanitizeState(state);
     return JSON.stringify({ app: "PetForge", kind: "petforge-backup",
       version: VERSION, exportedAt: (now || new Date()).toISOString(),
-      pets: clean.pets, settings: clean.settings }, null, 2);
+      pets: clean.pets, settings: clean.settings }); // compact: smaller backups
+  }
+  function stateSummary(state) {
+    // Counts an already-sanitized state directly; re-sanitizing tens of
+    // thousands of records just to count them is wasted work.
+    const clean = isObj(state) && Array.isArray(state.pets) ? state : emptyState();
+    const recordCounts = {}; let totalRecords = 0, photoCount = 0, photoBytes = 0;
+    for (const kind of RECORD_KINDS) recordCounts[kind] = 0;
+    for (const pet of clean.pets) {
+      if (!isObj(pet)) continue;
+      if (typeof pet.photo === "string" && pet.photo) {
+        photoCount++; photoBytes += pet.photo.length;
+      }
+      for (const kind of RECORD_KINDS) {
+        const list = Array.isArray(pet[kind]) ? pet[kind] : [];
+        recordCounts[kind] += list.length;
+        totalRecords += list.length;
+        if (kind === "documents") for (const doc of list)
+          if (doc && typeof doc.photo === "string" && doc.photo) {
+            photoCount++; photoBytes += doc.photo.length;
+          }
+      }
+    }
+    return { petCount: clean.pets.length,
+      petNames: clean.pets.map((p) => (p && p.name) || ""),
+      recordCounts, totalRecords, photoCount, photoBytes };
   }
   function importBackup(text) {
     if (typeof text !== "string" || !text.trim())
@@ -528,7 +578,16 @@
       return { ok: false, error: "This backup belongs to a different app." };
     const state = sanitizeState(raw);
     const dropped = raw.pets.length - state.pets.length;
-    return { ok: true, state, petCount: state.pets.length, dropped };
+    let rawRecords = 0;
+    for (const p of raw.pets) if (isObj(p))
+      for (const kind of RECORD_KINDS)
+        if (Array.isArray(p[kind])) rawRecords += p[kind].length;
+    const summary = stateSummary(state);
+    return { ok: true, state, petCount: state.pets.length, dropped,
+      droppedRecords: Math.max(0, rawRecords - summary.totalRecords),
+      summary,
+      exportedAt: typeof raw.exportedAt === "string" &&
+        !Number.isNaN(Date.parse(raw.exportedAt)) ? raw.exportedAt : "" };
   }
 
   /* ---------- Pro entitlement architecture ----------
@@ -539,7 +598,7 @@
      so mistyped keys are rejected locally. A checksum is not copy
      protection; store builds verify entitlement through the store. */
   const ENTITLEMENTS = {
-    free: ["unlimited-pets", "vaccines", "medicines", "weight", "feeding",
+    free: ["pet-profiles", "vaccines", "medicines", "weight", "feeding",
       "appointments", "conditions", "documents", "expenses", "reminders",
       "search", "backup", "emergency-summary"],
     pro: ["multi-device-sync", "family-sharing", "vet-pdf-reports",
@@ -640,7 +699,7 @@
     medicineDueOn, doseStatus, setDose, adherence, stockDaysLeft,
     collectReminders, dosesForDay, sortedWeights, weightStats,
     kgToLb, lbToKg, formatWeight, expenseSummary, formatMoney,
-    searchAll, emergencySummary, exportBackup, importBackup,
+    searchAll, emergencySummary, exportBackup, importBackup, stateSummary, roundMoney,
     validateLicenseKey, licenseChecksum, hasEntitlement, sampleState };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.PetForgeCore = api;

@@ -49,3 +49,19 @@ Recorded during the PetForge 1.0.0 build for reuse in later FORGE apps.
   mis-tap is always reversible without a dialog.
 - Unsaved-changes confirmation only when a form is actually dirty;
   Escape, backdrop, Close, and Android back all share one code path.
+
+## Verification pass (post-1.0.0)
+
+- A `save()` that only toasts on quota failure is silent in practice when the
+  caller immediately toasts success over it. Failed saves need a persistent
+  banner, and every destructive replace (import, sample, delete-all, delete)
+  needs a snapshot, an automatic backup, and Undo.
+- Stock must be adjusted on status *transitions*, not on entering a state,
+  or cycling a checklist button drains it repeatedly.
+- "Unlimited" copy must match enforced caps; a cap that only truncates on
+  reload is silent data loss. Enforce caps in the UI and report skipped
+  records in the import preview.
+- Copying launcher PNGs into `mipmap-anydpi-v26` duplicates the adaptive-icon
+  XML resource names and breaks the Android build; density folders only.
+- Cache-first service workers mix old and new code after an update.
+  Network-first for HTML/JS/CSS with cache fallback avoids version skew.

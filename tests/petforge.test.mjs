@@ -214,7 +214,7 @@ test("license keys: checksum format, entitlements, free stays useful", () => {
   assert.equal(C.validateLicenseKey(""), false);
   assert.equal(C.validateLicenseKey(null), false);
   const free = C.emptyState();
-  for (const f of ["unlimited-pets", "vaccines", "medicines", "weight",
+  for (const f of ["pet-profiles", "vaccines", "medicines", "weight",
     "backup", "emergency-summary", "reminders"])
     assert.equal(C.hasEntitlement(free, f), true, f);
   assert.equal(C.hasEntitlement(free, "multi-device-sync"), false);
@@ -318,4 +318,75 @@ test("motion: transform/opacity only, reduced-motion respected", () => {
   for (const sel of [".nav-btn", ".primary-btn", ".ghost-btn", ".tab-btn",
     ".dose-btn", ".switch-btn", ".row", ".card", ".modal", "#toast"])
     assert.ok(css.includes(sel), "missing motion styles for " + sel);
+});
+
+test("regressions: money rounding, dedupe, paused adherence, import summary", () => {
+  assert.equal(C.roundMoney(1.005), 1.01);
+  assert.equal(C.roundMoney(2.675), 2.68);
+  assert.equal(C.roundMoney(10.004), 10);
+  const pet = C.sanitizeState({ pets: [{ name: "A",
+    medicines: [{ name: "M", times: ["08:00"], startDate: "2026-12-01",
+      active: false, stock: 2.6,
+      doseLog: [{ date: "2026-12-15", time: "08:00", status: "missed" },
+                { date: "2026-12-15", time: "08:00", status: "given" },
+                { date: TODAY, time: "08:00", status: "given" }] }],
+    feedings: [{ food: "F", times: ["07:00"],
+      log: [{ date: TODAY, time: "07:00" }, { date: TODAY, time: "07:00" }] }] }] }).pets[0];
+  assert.equal(pet.medicines[0].doseLog.length, 2); // duplicate slot deduped
+  assert.equal(pet.medicines[0].stock, 3); // whole doses only
+  assert.equal(pet.feedings[0].log.length, 1);
+  // Paused medicine keeps its adherence history.
+  const adh = C.adherence(pet.medicines[0], TODAY, 2, "23:59");
+  assert.deepEqual([adh.scheduled, adh.given, adh.percent], [2, 2, 100]);
+  // A dose later today is not yet due and does not lower adherence.
+  const future = C.sanitizeState({ pets: [{ name: "B", medicines: [{
+    name: "M", times: ["08:00", "20:00"], startDate: TODAY, doseLog: [
+      { date: TODAY, time: "08:00", status: "given" }] }] }] }).pets[0].medicines[0];
+  assert.deepEqual(C.adherence(future, TODAY, 1, "12:00"),
+    { scheduled: 1, given: 1, percent: 100 });
+  const imp = C.importBackup(JSON.stringify({ app: "PetForge",
+    exportedAt: "2026-12-01T00:00:00.000Z",
+    pets: [{ name: "Ok", vaccines: [{ name: "R" }, { name: "" }],
+      documents: [{ title: "D", photo: "https://evil.example/x.png" }] },
+      { name: "" }] }));
+  assert.equal(imp.ok, true);
+  assert.equal(imp.dropped, 1);
+  assert.equal(imp.droppedRecords, 1);
+  assert.equal(imp.summary.totalRecords, 2);
+  assert.equal(imp.summary.photoCount, 0);
+  assert.deepEqual(imp.summary.petNames, ["Ok"]);
+  assert.equal(imp.exportedAt, "2026-12-01T00:00:00.000Z");
+  assert.equal(C.formatWeight(0.045, "kg"), "45 g");
+  assert.equal(C.ageText("2024-02-29", "2025-02-28"), "1 year old");
+});
+
+test("guide parity, SW assets, android icons, no unlimited claim", () => {
+  const guideMd = fs.readFileSync(path.join(root, "GUIDE.md"), "utf8");
+  const guideJs = fs.readFileSync(path.join(root, "guide.js"), "utf8");
+  for (const title of ["Welcome to PetForge", "Backup, import, and data safety",
+    "PetForge Pro", "Troubleshooting", "About"]) {
+    assert.ok(guideMd.includes(title), "GUIDE.md missing " + title);
+    assert.ok(guideJs.includes(title), "guide.js missing " + title);
+  }
+  assert.ok(!guideJs.includes("##"), "in-app guide must not contain raw markdown");
+  const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
+  assert.match(sw, /petforge-v2/);
+  for (const asset of ["index.html", "style.css", "core.js", "guide.js", "app.js",
+    "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
+    "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico"]) {
+    assert.ok(sw.includes(asset), "sw.js missing " + asset);
+    assert.ok(fs.existsSync(path.join(root, asset)), "missing file " + asset);
+  }
+  const android = fs.readFileSync(
+    path.join(root, ".github/workflows/android.yml"), "utf8");
+  assert.ok(android.includes("mipmap-*dpi"), "density folders only");
+  assert.ok(!android.includes("mipmap-*;"), "must not copy into anydpi XML folder");
+  for (const f of ["README.md", "GUIDE.md", "guide.js", "app.js"]) {
+    const text = fs.readFileSync(path.join(root, f), "utf8");
+    assert.ok(!/unlimited pets/i.test(text), f + " claims unlimited pets");
+  }
+  const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  for (const needle of ["storageAlert", "toastUndo", "AUTO_BACKUP_KEY",
+    "restore-auto-backup", "data-remove-photo", "Import backup?"])
+    assert.ok(app.includes(needle), "app.js missing " + needle);
 });

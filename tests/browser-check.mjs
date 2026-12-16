@@ -230,6 +230,70 @@ await wait(350);
 check("invalid license rejected with toast",
   await evalJs(`document.querySelector('#toast').innerText.includes('not valid')`));
 
+// Stock follows dose transitions exactly once per dose
+check("nav to today for stock cycle", await click('[data-action="nav"][data-view="today"]'));
+await wait(350);
+const stockOf = () => evalJs(`(()=>{const st=JSON.parse(localStorage.getItem('petforge-v1'));
+  const milo=st.pets.find(p=>p.name==='Milo'); return milo.medicines[0].stock;})()`);
+const stockBefore = await stockOf();
+await click('[data-action="dose-cycle"]'); await wait(300); // given (or next state)
+const stockAfterFirst = await stockOf();
+check("stock changes by at most one per dose mark",
+  Math.abs(stockAfterFirst - stockBefore) <= 1);
+// Cycle the same dose three more times back to its starting state
+for (let i = 0; i < 3; i++) { await click('[data-action="dose-cycle"]'); await wait(300); }
+check("full dose cycle restores stock exactly", (await stockOf()) === stockBefore);
+
+// Quota failure: persistent banner, not hidden by a success toast
+await evalJs(`window.__origSetItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function(){ throw new DOMException('full','QuotaExceededError'); };`);
+await click('[data-action="dose-cycle"]'); await wait(400);
+check("quota failure shows persistent storage alert",
+  await evalJs(`!document.querySelector('#storageAlert').hidden &&
+    document.querySelector('#storageAlert').innerText.includes('NOT saved')`));
+await evalJs(`Storage.prototype.setItem = window.__origSetItem;`);
+await click('[data-action="dose-cycle"]'); await wait(400);
+check("storage alert clears after a successful save",
+  await evalJs(`document.querySelector('#storageAlert').hidden`));
+
+// Delete a record, then Undo restores it
+check("open Milo for delete-undo", await click('[data-action="nav"][data-view="pets"]'));
+await wait(350); await click('.pet-card'); await wait(350);
+await click('[data-action="tab"][data-tab="vaccines"]'); await wait(350);
+const vaccinesBefore = await evalJs(
+  `document.querySelectorAll('[data-action="edit-record"]').length`);
+await click('[data-action="edit-record"]'); await wait(400);
+await evalJs(`document.querySelector('[data-delete]').click()`); await wait(400);
+await evalJs(`document.querySelector('[data-confirm]').click()`); await wait(500);
+check("record deleted with Undo offered",
+  await evalJs(`document.querySelectorAll('[data-action="edit-record"]').length ===
+    ${vaccinesBefore} - 1 && !!document.querySelector('.toast-action')`));
+await evalJs(`document.querySelector('.toast-action').click()`); await wait(500);
+check("undo restores the deleted record",
+  await evalJs(`(()=>{const st=JSON.parse(localStorage.getItem('petforge-v1'));
+    const milo=st.pets.find(p=>p.name==='Milo');
+    return milo && milo.vaccines.length === ${vaccinesBefore};})()`));
+
+// Guide renders as formatted text, never raw markdown
+await click('[data-action="nav"][data-view="guide"]'); await wait(350);
+check("guide has no raw markdown markers",
+  await evalJs(`!document.querySelector('.guide-body').innerText.includes('##') &&
+    document.querySelectorAll('.guide-body h3').length >= 10`));
+
+// Long names / labels do not overflow at phone width
+await evalJs(`(()=>{const st=JSON.parse(localStorage.getItem('petforge-v1'));
+  st.pets[0].name='Averylongpetnamethatmightoverflowthewholelayout'.repeat(2);
+  localStorage.setItem('petforge-v1', JSON.stringify(st));})()`);
+await send("Page.reload"); await wait(900);
+await send("Emulation.setDeviceMetricsOverride",
+  { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+await wait(600);
+check("long pet name: no horizontal overflow (mobile)",
+  await evalJs(`document.documentElement.scrollWidth <= window.innerWidth + 1`));
+await send("Emulation.setDeviceMetricsOverride",
+  { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+await wait(400);
+
 // No horizontal overflow, desktop
 check("no horizontal overflow (desktop)",
   await evalJs(`document.documentElement.scrollWidth <= window.innerWidth + 1`));

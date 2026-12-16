@@ -2,6 +2,27 @@
 
 All notable changes to PetForge are recorded here. Dates use ISO format.
 
+## Unreleased
+
+- Data-safety hardening: persistent storage-full warning that a success
+  message cannot hide, unreadable saved data preserved instead of discarded,
+  import preview with counts and skipped-record reporting, one automatic
+  on-device backup before import/sample/delete-all with restore in Settings,
+  and Undo after import, sample load, delete-all, and pet/record deletion.
+- Fixes: medicine stock now follows dose-status transitions exactly once;
+  adherence keeps history while paused and ignores doses not yet due today;
+  weight loss shows a minus sign and small weights show grams; expense
+  rounding is decimal-safe; duplicate dose/feeding log slots are deduped;
+  photos can be removed and are reduced to a bounded storage budget;
+  relationship validation for dates and intervals; pet/record caps are
+  enforced in the UI and stated honestly instead of "unlimited".
+- Service worker v2 is network-first for code so updates never mix old and
+  new files; Android launcher-icon step no longer copies PNGs into the
+  adaptive-icon XML folder; notifications cancel all stale ids, warn the
+  day before when possible, and reschedule after changes.
+- Heavy stress tests: 60 pets, 57,600 records, 180 photos, hostile imports,
+  cap truncation, and a 20,000-mutation long session with timing budgets.
+
 ## 1.0.0 — 2026-12-16
 
 Initial release by A.R.J.
