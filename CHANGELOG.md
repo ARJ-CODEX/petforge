@@ -4,6 +4,8 @@ All notable changes to PetForge are recorded here. Dates use ISO format.
 
 ## Unreleased
 
+- Added a prominent Download section near the top of the README and guide with the current development version, honest platform availability, official GitHub Releases link, install steps, checksum guidance, signing status, and changelog link.
+
 
 - Added an opt-in contributor-credit policy for verified bug reporters, with consent, privacy, and anti-spam safeguards.
 - Re-review hardening: multi-tab edits can no longer silently overwrite

@@ -370,7 +370,7 @@ test("guide parity, SW assets, android icons, no unlimited claim", () => {
   }
   assert.ok(!guideJs.includes("##"), "in-app guide must not contain raw markdown");
   const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
-  assert.match(sw, /petforge-v3/);
+  assert.match(sw, /petforge-v4/);
   for (const asset of ["index.html", "style.css", "core.js", "guide.js", "app.js",
     "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
     "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico"]) {
@@ -393,7 +393,7 @@ test("guide parity, SW assets, android icons, no unlimited claim", () => {
 
 test("re-review: SW tolerates missing icons, multi-tab and quota guards present", () => {
   const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
-  assert.match(sw, /petforge-v3/);
+  assert.match(sw, /petforge-v4/);
   assert.match(sw, /Promise\.allSettled\(OPTIONAL/);
   assert.match(sw, /addAll\(CORE\)/);
   const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
