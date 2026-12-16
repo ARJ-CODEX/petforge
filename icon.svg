@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="PetForge">
+  <!-- PetForge icon. Copyright (c) A.R.J. All rights reserved.
+       Flat 2D: glossy black frame, transparent outside, gold paw,
+       glossy red heart pad, gold collar with tag. -->
+  <rect x="18" y="18" width="476" height="476" rx="112" fill="#0b0b0f" stroke="#d4af37" stroke-width="14"/>
+  <rect x="41" y="41" width="430" height="430" rx="92" fill="#14141d" stroke="#92701c" stroke-width="4"/>
+  <polygon points="41,41 318,41 154,266 41,266" fill="#f5d66e" opacity="0.10"/>
+  <path d="M96 300 A172 172 0 0 0 416 300" fill="none" stroke="#d4af37" stroke-width="27" stroke-linecap="round"/>
+  <path d="M96 300 A172 172 0 0 0 416 300" fill="none" stroke="#d90429" stroke-width="10" stroke-linecap="round"/>
+  <g fill="#d4af37" stroke="#0b0b0f" stroke-width="6">
+    <ellipse cx="151" cy="233" rx="38" ry="53" transform="rotate(-24 151 233)"/>
+    <ellipse cx="218" cy="169" rx="40" ry="58" transform="rotate(-8 218 169)"/>
+    <ellipse cx="294" cy="169" rx="40" ry="58" transform="rotate(8 294 169)"/>
+    <ellipse cx="361" cy="233" rx="38" ry="53" transform="rotate(24 361 233)"/>
+  </g>
+  <g fill="#f5d66e">
+    <ellipse cx="140" cy="212" rx="11" ry="17" transform="rotate(-24 140 212)"/>
+    <ellipse cx="207" cy="145" rx="11" ry="18" transform="rotate(-8 207 145)"/>
+    <ellipse cx="283" cy="145" rx="11" ry="18" transform="rotate(8 283 145)"/>
+    <ellipse cx="350" cy="212" rx="11" ry="17" transform="rotate(24 350 212)"/>
+  </g>
+  <path d="M256 402 C256 402 140 322 140 258 C140 222 168 200 200 200 C228 200 248 216 256 236 C264 216 284 200 312 200 C344 200 372 222 372 258 C372 322 256 402 256 402 Z"
+        fill="#d90429" stroke="#f5d66e" stroke-width="8" stroke-linejoin="round"/>
+  <ellipse cx="205" cy="243" rx="23" ry="20" fill="#f5d66e"/>
+  <circle cx="256" cy="429" r="26" fill="#d4af37" stroke="#0b0b0f" stroke-width="5"/>
+  <circle cx="256" cy="429" r="11" fill="#8c021b"/>
+</svg>

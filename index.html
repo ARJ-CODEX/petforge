@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0f">
+<meta name="description" content="PetForge for Android and Windows: pet profiles, vaccinations, medicine schedules, weight history, feeding, vet appointments, expenses, reminders, and emergency summaries. Works offline. By A.R.J.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<title>PetForge</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div id="app">
+  <nav id="rail" aria-label="PetForge menu">
+    <div class="brand" aria-label="PetForge">
+      <img class="brand-icon" src="icon-192.png" alt="" width="52" height="52">
+      <span class="brand-text"><strong>PetForge</strong><small>FORGE · A.R.J</small></span>
+    </div>
+    <div id="navList" role="list"></div>
+    <button id="installBtn" class="install-btn" type="button" hidden>Install app</button>
+    <p class="rail-foot">Offline · Private<br>Android &amp; Windows</p>
+  </nav>
+  <main id="main" tabindex="-1">
+    <header id="topbar">
+      <button id="backBtn" class="icon-btn back-btn" type="button" aria-label="Back" hidden>&larr; Back</button>
+      <div class="top-title"><h1 id="viewTitle">Today</h1><p id="viewSub"></p></div>
+      <button id="addBtn" class="primary-btn" type="button">+ Add pet</button>
+    </header>
+    <section id="view" aria-live="off"></section>
+  </main>
+</div>
+<div id="modalRoot"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="core.js"></script>
+<script src="guide.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

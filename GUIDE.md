@@ -1,0 +1,111 @@
+# PetForge User Guide
+
+By A.R.J. The same guide is available inside the app (Guide in the menu).
+
+## Welcome to PetForge
+
+PetForge keeps every pet's records in one private place on your device: profiles and photos, vaccinations, medicine schedules and doses, weight history, food and feeding, vet appointments, allergies and conditions, documents and notes, expenses, reminders, and an emergency summary you can show or print.
+
+Everything works offline. Your records are stored only on this device unless you export a backup yourself. There is no account and no tracking.
+
+PetForge is a record-keeping tool. It does not diagnose, treat, or replace a veterinarian. Always follow your veterinarian's advice for vaccination schedules, medicines, doses, and diet.
+
+## Adding your first pet
+
+Tap + Add pet. Only the name is required; add species, breed, birth date, microchip number, photo, veterinarian, and emergency contact whenever you like.
+
+Use the pet switcher chips at the top of Today and the pet page to move between pets. You can keep many pets; there is no limit in the free version.
+
+Open a pet, then use the tabs: Overview, Vaccines, Medicine, Weight, Food, Appointments, Health, Documents, and Expenses. Every tab has its own Add button, and every record can be edited or deleted.
+
+## Today and reminders
+
+Today shows what needs attention: overdue and due items first, today's medicine doses as a checklist, upcoming appointments, and feedings.
+
+Tap a dose button to mark it Given, tap again for Missed, again for Skipped, and once more to clear it. Missed doses from the last seven days appear in Reminders so nothing is silently forgotten.
+
+Reminders collects overdue vaccines, appointments whose date has passed, unrecorded doses, low medicine supply, and items due within your reminder window (Settings). Red means overdue, amber means due today, gold means due soon.
+
+In Settings you can enable notifications. On Android and Windows, PetForge schedules local reminders on the device; nothing is sent to a server.
+
+## Vaccinations
+
+Record each vaccination with the date given, next due date, clinic, and batch number from the vaccination card. PetForge warns you before the next due date and marks it overdue afterwards.
+
+Ask your veterinarian which vaccines and intervals are right for your pet, species, age, lifestyle, and region. PetForge only tracks the dates you enter.
+
+## Medicine schedules and doses
+
+Add a medicine with its dose, the times of day, and how often it repeats (daily, every 2 days, weekly, and so on), plus start and optional end dates.
+
+Enter the remaining stock and PetForge estimates how many days of supply are left and warns you before it runs out.
+
+The medicine card shows adherence for the last 30 days: how many scheduled doses were marked Given. Pause a medicine by turning off Active instead of deleting its history.
+
+## Weight history and chart
+
+Log each weigh-in with its date. The Weight tab draws a chart, shows the latest weight, the change since the previous weigh-in, and the total change.
+
+Switch between kilograms and pounds in Settings; records are stored in kilograms and converted for display, so switching never corrupts data.
+
+A sudden weight change can matter. If you notice one, contact your veterinarian; PetForge does not judge whether a weight is healthy.
+
+## Food and feeding
+
+Create a feeding plan per food: amount per meal and the meal times. Tap Fed on Today or in the Food tab to log each meal.
+
+Note allergies in the Health tab so anyone feeding your pet can see what to avoid, including in the emergency summary.
+
+## Appointments, health, documents, expenses
+
+Appointments: title, date, time, clinic, and reason. Mark them Done or Cancelled afterwards; scheduled appointments appear in Today and Reminders.
+
+Health: record allergies (with severity) and ongoing conditions. These appear at the top of the emergency summary.
+
+Documents: keep notes about certificates, insurance, lab results, and similar papers, with an optional photo of the document. Keep originals safe; a photo is a convenience copy.
+
+Expenses: log costs by category. PetForge totals this month, this year, all time, and per category. Choose your currency in Settings.
+
+## Emergency summary
+
+The Emergency view builds a one-page summary for one pet: identity, microchip, latest weight, allergies and conditions, current medicines, vaccinations, and contacts.
+
+Copy it, download it as a text file, or print it for a pet sitter, boarding kennel, or emergency clinic. Keep the underlying records up to date so the summary is trustworthy.
+
+## Search
+
+Search looks across every pet and record: names, breeds, microchip numbers, vaccines, medicines, appointments, conditions, documents, foods, and expenses. Tap a result to open that pet.
+
+## Backup, import, and data safety
+
+Settings, then Export backup, saves one JSON file with all pets and records. Store it somewhere safe; it contains your pet records and photos.
+
+Import backup reads a PetForge backup file, validates every record, and replaces current data only after you confirm. Invalid or hostile records are dropped, never executed.
+
+Because data lives on the device, export a backup before changing phones or reinstalling. Clearing the app's storage deletes local records.
+
+## PetForge Pro
+
+The free version is complete for record keeping: unlimited pets, vaccines, medicines, weight, feeding, appointments, health, documents, expenses, reminders, search, backup, and emergency summaries.
+
+Pro is planned to add multi-device sync, family sharing, vet-ready PDF reports, and priority support. When Pro is available through official A.R.J channels, you activate it in Settings with the license key you receive. This build contains no payment processing and will never ask for card details.
+
+## Navigation and accessibility
+
+Every screen has a clear Back button where one is needed. Dialogs close with the Close button, the Escape key, or tapping outside. If you have typed into a form and try to close it, PetForge asks before discarding your changes; otherwise it never interrupts you.
+
+PetForge supports keyboard navigation, visible focus, large touch targets, and reduced-motion settings from your operating system.
+
+## Troubleshooting
+
+A reminder looks wrong: check the next due date on the vaccine, the appointment status, and the medicine start date and repeat interval.
+
+A photo will not attach: use a JPG, PNG, WebP, or GIF image. Very large photos are reduced automatically; if storage is full, export a backup and remove old document photos.
+
+Data seems missing after an update: import your most recent backup from Settings. If you never exported one, check whether the app data was cleared by the operating system.
+
+Notifications do not arrive: allow notifications for PetForge in your device settings, and open the app once so reminders can be scheduled.
+
+## About
+
+PetForge is a FORGE application by A.R.J. Official home: github.com/ARJ-CODEX. Proprietary A.R.J License; all rights reserved.

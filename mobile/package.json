@@ -1,0 +1,27 @@
+{
+  "name": "petforge-mobile",
+  "version": "1.0.0",
+  "description": "PetForge for Android by A.R.J.",
+  "author": "A.R.J",
+  "homepage": "https://github.com/ARJ-CODEX/petforge",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ARJ-CODEX/petforge.git"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "stage": "node scripts/stage-web.mjs",
+    "sync": "npm run stage && cap sync android",
+    "open": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/local-notifications": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0"
+  }
+}

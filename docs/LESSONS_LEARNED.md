@@ -1,0 +1,51 @@
+# Lessons learned
+
+Recorded during the PetForge 1.0.0 build for reuse in later FORGE apps.
+
+## Decisions
+
+- Keep all domain logic in a pure `core.js` with no DOM access. Schedules,
+  reminders, validation, backup, and licensing are then unit-testable in
+  Node and identical on Android, Windows, and in tests.
+- Schema-driven record forms: one generic modal form renderer plus a field
+  schema per record kind produced eight full CRUD editors without eight
+  hand-written forms, and kept validation consistent.
+- Store weight in kilograms only; convert for display. Unit switching can
+  never corrupt records.
+- Competitors paywall medicines, weight, and expenses. PetForge keeps the
+  full record-keeping set free and reserves Pro for sync/sharing/reports,
+  which is both a differentiator and aligned with the brand rules.
+- No health scores or symptom interpretation. Recorded facts and dates
+  only, with a plain disclaimer; the veterinarian decides schedules.
+
+## Bugs found by tests and fixed
+
+- Clamping numeric input silently turned a negative weight into a tiny
+  positive one. Validation now rejects non-positive weights and negative
+  expenses instead of clamping them into plausible-looking data.
+- Age computed from days/365.25 reported "1 year, 11 months" on a second
+  birthday. Calendar arithmetic fixed it; a regression test covers it.
+- The maskable icon originally placed the collar tag outside the frame.
+  The maskable variant now scales the whole framed icon into the safe
+  circle so no launcher mask can crop any part of it.
+
+## Testing notes
+
+- Hostile-data tests (script tags in names, remote/SVG photos, invalid
+  times, duplicate IDs, fake license keys) run against the sanitizer, and
+  the Chromium check verifies the rendered page contains no injected
+  elements and no console errors.
+- The stress test (40 pets, thousands of records) guards reminder and
+  search performance; keep reminder collection O(records), never
+  O(pets x days) beyond the bounded 7-day missed-dose window.
+- Icon generation at 2048px supersampling was too slow on shared CPU;
+  1024px with small-canvas rotation is visually identical and ~6x faster.
+
+## Reusable patterns
+
+- Paw-trail navigation: icon + label buttons with a rotating paw on hover,
+  bottom bar on phones, badge counts for urgent items.
+- Dose checklist buttons cycle Given -> Missed -> Skipped -> clear, so a
+  mis-tap is always reversible without a dialog.
+- Unsaved-changes confirmation only when a form is actually dirty;
+  Escape, backdrop, Close, and Android back all share one code path.

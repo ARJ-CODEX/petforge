@@ -1,0 +1,1233 @@
+/* PetForge application. Copyright (c) A.R.J. All rights reserved.
+   Installable Android and Windows app; fully offline, on-device data.
+   PetForge is a record-keeping tool and does not provide veterinary
+   diagnosis or treatment advice. */
+"use strict";
+(function () {
+  const C = window.PetForgeCore;
+  const esc = C.escapeHtml;
+  const STORE_KEY = "petforge-v1";
+  const $ = (sel, root) => (root || document).querySelector(sel);
+
+  /* ---------- state ---------- */
+  let state = load();
+  let route = { view: "today", petId: null, tab: "overview" };
+  let searchQuery = "";
+  let deferredInstall = null;
+  const timers = new Set();
+  function later(fn, ms) {
+    const t = setTimeout(() => { timers.delete(t); fn(); }, ms);
+    timers.add(t); return t;
+  }
+  window.addEventListener("beforeunload", () => {
+    for (const t of timers) clearTimeout(t);
+    timers.clear();
+  });
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return C.emptyState();
+      return C.sanitizeState(JSON.parse(raw));
+    } catch (e) { return C.emptyState(); }
+  }
+  function save() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(state));
+      return true;
+    } catch (e) {
+      toast("Storage is full. Export a backup, then remove large photos.");
+      return false;
+    }
+  }
+  function petById(id) { return state.pets.find((p) => p.id === id) || null; }
+  function currentPet() {
+    return petById(route.petId) || state.pets[0] || null;
+  }
+
+  /* ---------- toast ---------- */
+  let toastTimer = null;
+  function toast(message) {
+    const el = $("#toast");
+    el.textContent = message;
+    el.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = later(() => el.classList.remove("show"), 3400);
+  }
+
+  /* ---------- navigation ---------- */
+  const NAV = [
+    { view: "today", label: "Today", paw: "🐾" },
+    { view: "pets", label: "Pets", paw: "🐶" },
+    { view: "reminders", label: "Reminders", paw: "🔔" },
+    { view: "search", label: "Search", paw: "🔎" },
+    { view: "emergency", label: "Emergency", paw: "🆘" },
+    { view: "guide", label: "Guide", paw: "📖" },
+    { view: "settings", label: "Settings", paw: "⚙️" }
+  ];
+  function renderNav() {
+    const reminders = C.collectReminders(state, C.todayStr());
+    const urgent = reminders.filter((r) => r.state === "overdue" || r.state === "due").length;
+    $("#navList").innerHTML = NAV.map((item) => {
+      const active = route.view === item.view ||
+        (item.view === "pets" && route.view === "pet");
+      const badge = item.view === "reminders" && urgent
+        ? '<span class="nav-badge" aria-label="' + urgent + ' urgent">' + urgent + "</span>" : "";
+      return '<button type="button" role="listitem" class="nav-btn' +
+        (active ? " active" : "") + '" data-action="nav" data-view="' + item.view +
+        '" aria-current="' + (active ? "page" : "false") + '">' +
+        '<span class="paw" aria-hidden="true">' + item.paw + "</span>" +
+        "<span>" + item.label + "</span>" + badge + "</button>";
+    }).join("");
+  }
+  function go(view, petId, tab) {
+    route.view = view;
+    if (petId !== undefined) route.petId = petId;
+    if (tab !== undefined) route.tab = tab;
+    render();
+    $("#main").scrollTop = 0;
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- shared fragments ---------- */
+  function speciesEmoji(species) {
+    return { Dog: "🐶", Cat: "🐱", Bird: "🐦", Rabbit: "🐰", Fish: "🐠",
+      Reptile: "🦎", "Small mammal": "🐹", Horse: "🐴", Other: "🐾" }[species] || "🐾";
+  }
+  function petPhotoHtml(pet, cls) {
+    if (pet.photo)
+      return '<img class="' + cls + '" src="' + pet.photo + '" alt="Photo of ' +
+        esc(pet.name) + '">';
+    return '<span class="' + cls + '" role="img" aria-label="' + esc(pet.species) +
+      '">' + speciesEmoji(pet.species) + "</span>";
+  }
+  function switcherHtml(activeId) {
+    if (state.pets.length < 2) return "";
+    return '<div class="switcher" role="group" aria-label="Choose pet">' +
+      state.pets.map((pet) =>
+        '<button type="button" class="switch-btn' +
+        (pet.id === activeId ? " active" : "") +
+        '" data-action="switch-pet" data-pet="' + pet.id + '">' +
+        (pet.photo ? '<img src="' + pet.photo + '" alt="">'
+          : '<span class="mini" aria-hidden="true">' + speciesEmoji(pet.species) + "</span>") +
+        esc(pet.name) + "</button>").join("") + "</div>";
+  }
+  function statusChip(status) {
+    return '<span class="chip ' + status.state + '">' + esc(status.label) + "</span>";
+  }
+  function emptyHtml(title, text, actionHtml) {
+    return '<div class="empty"><span class="big-paw" aria-hidden="true">🐾</span>' +
+      "<h2>" + esc(title) + "</h2><p class=\"muted\">" + esc(text) + "</p>" +
+      (actionHtml || "") + "</div>";
+  }
+  function disclaimerHtml() {
+    return '<p class="disclaimer"><strong>Please note:</strong> PetForge keeps ' +
+      "records and reminders. It does not diagnose or treat animals and does " +
+      "not replace a veterinarian. Follow your veterinarian's advice for " +
+      "vaccines, medicines, doses, and diet.</p>";
+  }
+
+  /* ---------- Today ---------- */
+  function reminderRow(r) {
+    return '<div class="row"><div class="grow"><div class="title">' +
+      esc(r.petName) + " · " + esc(r.title) + '</div><div class="detail">' +
+      esc(r.date) + (r.time ? " at " + esc(r.time) : "") + "</div></div>" +
+      '<span class="chip ' + r.state + '">' + esc(r.label) + "</span>" +
+      '<button type="button" class="ghost-btn" data-action="open-pet" data-pet="' +
+      r.petId + '">Open</button></div>';
+  }
+  function viewToday() {
+    const today = C.todayStr();
+    if (!state.pets.length) {
+      return emptyHtml("Welcome to PetForge",
+        "Add your first pet to track vaccinations, medicines, weight, food, " +
+        "appointments, expenses, and reminders — privately, on this device.",
+        '<p><button type="button" class="primary-btn" data-action="add-pet">+ Add your first pet</button></p>' +
+        '<p><button type="button" class="ghost-btn" data-action="load-sample">Explore with sample pets</button></p>') +
+        "<br>" + disclaimerHtml();
+    }
+    const reminders = C.collectReminders(state, today);
+    const urgent = reminders.filter((r) => r.state === "overdue" || r.state === "due");
+    const soon = reminders.filter((r) => r.state === "soon");
+    const doses = C.dosesForDay(state, today);
+    const givenCount = doses.filter((d) => d.status === "given").length;
+    let html = switcherHtml(route.petId || state.pets[0].id);
+    html += '<div class="stats">' +
+      '<div class="stat"><div class="num">' + state.pets.length + '</div><div class="lbl">Pets</div></div>' +
+      '<div class="stat"><div class="num' + (urgent.length ? " red" : "") + '">' + urgent.length +
+        '</div><div class="lbl">Overdue / due today</div></div>' +
+      '<div class="stat"><div class="num">' + givenCount + "/" + doses.length +
+        '</div><div class="lbl">Doses given today</div></div>' +
+      '<div class="stat"><div class="num">' + soon.length + '</div><div class="lbl">Coming up soon</div></div>' +
+      "</div>";
+    if (urgent.length) {
+      html += '<div class="section-title"><h2>Needs attention</h2></div>' +
+        urgent.map(reminderRow).join("");
+    }
+    html += '<div class="section-title"><h2>Today\'s medicine doses</h2></div>';
+    if (!doses.length) {
+      html += '<p class="muted">No medicine doses scheduled today. ' +
+        "Add a medicine from a pet's Medicine tab.</p>";
+    } else {
+      html += doses.map((d) =>
+        '<div class="row"><div class="grow"><div class="title">' + esc(d.time) +
+        " · " + esc(d.petName) + " · " + esc(d.name) + '</div>' +
+        '<div class="detail">' + esc(d.dose || "Dose as directed") + "</div></div>" +
+        '<button type="button" class="dose-btn ' + esc(d.status) +
+        '" data-action="dose-cycle" data-pet="' + d.petId + '" data-med="' + d.medId +
+        '" data-time="' + d.time + '" aria-label="Mark ' + esc(d.name) + " for " +
+        esc(d.petName) + ' at ' + d.time + '">' +
+        (d.status === "given" ? "✓ Given" : d.status === "missed" ? "✕ Missed" :
+          d.status === "skipped" ? "Skipped" : "Mark given") + "</button></div>").join("");
+    }
+    // Feedings today
+    const feedRows = [];
+    for (const pet of state.pets) {
+      for (const f of pet.feedings) {
+        for (const time of f.times) {
+          const fed = f.log.some((e) => e.date === today && e.time === time);
+          feedRows.push({ pet, f, time, fed });
+        }
+      }
+    }
+    feedRows.sort((a, b) => a.time.localeCompare(b.time));
+    if (feedRows.length) {
+      html += '<div class="section-title"><h2>Today\'s feedings</h2></div>' +
+        feedRows.map(({ pet, f, time, fed }) =>
+          '<div class="row"><div class="grow"><div class="title">' + esc(time) +
+          " · " + esc(pet.name) + " · " + esc(f.food) + '</div><div class="detail">' +
+          esc(f.amount || "") + "</div></div>" +
+          '<button type="button" class="dose-btn ' + (fed ? "given" : "") +
+          '" data-action="feed-toggle" data-pet="' + pet.id + '" data-feed="' + f.id +
+          '" data-time="' + time + '">' + (fed ? "✓ Fed" : "Mark fed") +
+          "</button></div>").join("");
+    }
+    if (soon.length) {
+      html += '<div class="section-title"><h2>Coming up</h2></div>' +
+        soon.slice(0, 8).map(reminderRow).join("");
+    }
+    if (!urgent.length && !soon.length) {
+      html += '<div class="card"><h3>All caught up 🐾</h3><p class="muted">' +
+        "Nothing is overdue or due soon. Keep records current and PetForge " +
+        "will warn you before the next due date.</p></div>";
+    }
+    return html;
+  }
+
+  /* ---------- Pets list ---------- */
+  function viewPets() {
+    if (!state.pets.length) {
+      return emptyHtml("No pets yet",
+        "Add a pet profile with a photo, species, breed, birth date, and microchip number.",
+        '<p><button type="button" class="primary-btn" data-action="add-pet">+ Add pet</button></p>' +
+        '<p><button type="button" class="ghost-btn" data-action="load-sample">Explore with sample pets</button></p>');
+    }
+    const today = C.todayStr();
+    return '<div class="grid">' + state.pets.map((pet) => {
+      const reminders = C.collectReminders(
+        { pets: [pet], settings: state.settings }, today);
+      const urgent = reminders.filter((r) => r.state === "overdue" || r.state === "due").length;
+      const ws = C.weightStats(pet);
+      return '<button type="button" class="card pet-card" data-action="open-pet" data-pet="' +
+        pet.id + '" aria-label="Open ' + esc(pet.name) + '">' +
+        petPhotoHtml(pet, pet.photo ? "pet-photo" : "pet-avatar") +
+        "<h3>" + esc(pet.name) + "</h3>" +
+        '<p class="muted" style="margin:0">' + esc(pet.species) +
+        (pet.breed ? " · " + esc(pet.breed) : "") +
+        (pet.birthDate ? " · " + esc(C.ageText(pet.birthDate, today)) : "") + "</p>" +
+        '<p style="margin:10px 0 0">' +
+        (urgent ? '<span class="chip overdue">' + urgent + " need attention</span> " : "") +
+        (ws ? '<span class="chip">' + esc(C.formatWeight(ws.latest.kg, state.settings.weightUnit)) + "</span>" : "") +
+        "</p></button>";
+    }).join("") + "</div>";
+  }
+
+  /* ---------- Pet detail ---------- */
+  const TABS = [
+    ["overview", "Overview"], ["vaccines", "Vaccines"], ["medicines", "Medicine"],
+    ["weights", "Weight"], ["feedings", "Food"], ["appointments", "Appointments"],
+    ["conditions", "Health"], ["documents", "Documents"], ["expenses", "Expenses"]
+  ];
+  function recordRow(pet, kind, title, detail, chipHtml, recordId) {
+    return '<div class="row"><div class="grow"><div class="title">' + esc(title) +
+      '</div><div class="detail">' + esc(detail) + "</div></div>" + (chipHtml || "") +
+      '<button type="button" class="ghost-btn" data-action="edit-record" data-kind="' +
+      kind + '" data-pet="' + pet.id + '" data-record="' + recordId + '">Edit</button></div>';
+  }
+  function addRecordBtn(kind, label) {
+    return '<div class="section-title"><h2>' + esc(label) + '</h2><span class="spacer"></span>' +
+      '<button type="button" class="primary-btn" data-action="add-record" data-kind="' +
+      kind + '">+ Add</button></div>';
+  }
+  function weightChart(pet) {
+    const w = C.sortedWeights(pet);
+    if (w.length < 2)
+      return '<p class="muted">Add at least two weigh-ins to see the chart.</p>';
+    const unit = state.settings.weightUnit;
+    const vals = w.map((x) => unit === "lb" ? C.kgToLb(x.kg) : x.kg);
+    const min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+    const pad = (max - min) * 0.15 || 0.5;
+    const W = 720, H = 260, L = 56, R = 16, T = 18, B = 40;
+    const x = (i) => L + (i / (w.length - 1)) * (W - L - R);
+    const y = (v) => T + (1 - (v - (min - pad)) / ((max + pad) - (min - pad))) * (H - T - B);
+    const points = vals.map((v, i) => x(i).toFixed(1) + "," + y(v).toFixed(1)).join(" ");
+    const dots = vals.map((v, i) =>
+      '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(v).toFixed(1) +
+      '" r="6" fill="#d90429" stroke="#f5d66e" stroke-width="2.5"><title>' +
+      esc(w[i].date) + ": " + esc(C.formatWeight(w[i].kg, unit)) + "</title></circle>").join("");
+    const fmt = (v) => (Math.round(v * 100) / 100) + " " + unit;
+    return '<div class="chart-wrap"><svg viewBox="0 0 ' + W + " " + H +
+      '" role="img" aria-label="Weight chart for ' + esc(pet.name) + ", from " +
+      esc(C.formatWeight(w[0].kg, unit)) + " to " +
+      esc(C.formatWeight(w[w.length - 1].kg, unit)) + '">' +
+      '<line x1="' + L + '" y1="' + (H - B) + '" x2="' + (W - R) + '" y2="' + (H - B) +
+      '" stroke="#92701c" stroke-width="2"/>' +
+      '<text x="6" y="' + (y(max) + 5) + '" fill="#c9b98d" font-size="15">' + esc(fmt(max)) + "</text>" +
+      '<text x="6" y="' + (y(min) + 5) + '" fill="#c9b98d" font-size="15">' + esc(fmt(min)) + "</text>" +
+      '<text x="' + L + '" y="' + (H - 12) + '" fill="#c9b98d" font-size="15">' + esc(w[0].date) + "</text>" +
+      '<text x="' + (W - R) + '" y="' + (H - 12) + '" fill="#c9b98d" font-size="15" text-anchor="end">' +
+      esc(w[w.length - 1].date) + "</text>" +
+      '<polyline points="' + points + '" fill="none" stroke="#d4af37" stroke-width="4" ' +
+      'stroke-linejoin="round" stroke-linecap="round"/>' + dots + "</svg></div>";
+  }
+
+  function viewPet() {
+    const pet = currentPet();
+    if (!pet) return viewPets();
+    route.petId = pet.id;
+    const today = C.todayStr();
+    const unit = state.settings.weightUnit;
+    let html = switcherHtml(pet.id);
+    html += '<div class="card" style="display:flex;gap:18px;flex-wrap:wrap;align-items:center">' +
+      petPhotoHtml(pet, (pet.photo ? "pet-photo" : "pet-avatar") + " detail-photo") +
+      '<div style="flex:1;min-width:220px"><h2 style="font-size:28px;margin:0">' +
+      esc(pet.name) + '</h2><p class="muted" style="margin:6px 0">' +
+      esc(pet.species) + (pet.breed ? " · " + esc(pet.breed) : "") + " · " + esc(pet.sex) +
+      (pet.birthDate ? " · " + esc(C.ageText(pet.birthDate, today)) : "") + "</p>" +
+      (pet.conditions.some((c) => c.type === "allergy")
+        ? '<p style="margin:6px 0"><span class="chip red">Allergy: ' +
+          esc(pet.conditions.filter((c) => c.type === "allergy")
+            .map((c) => c.name).join(", ")) + "</span></p>" : "") +
+      '<p style="margin:12px 0 0;display:flex;gap:9px;flex-wrap:wrap">' +
+      '<button type="button" class="ghost-btn" data-action="edit-pet" data-pet="' + pet.id + '">Edit profile</button>' +
+      '<button type="button" class="ghost-btn" data-action="nav" data-view="emergency">Emergency summary</button>' +
+      "</p></div></div>";
+    html += '<div class="tabs" role="tablist" aria-label="' + esc(pet.name) + ' records" style="margin-top:18px">' +
+      TABS.map(([id, label]) =>
+        '<button type="button" role="tab" class="tab-btn' +
+        (route.tab === id ? " active" : "") + '" data-action="tab" data-tab="' + id +
+        '" aria-selected="' + (route.tab === id) + '">' + label + "</button>").join("") +
+      "</div>";
+
+    const tab = route.tab;
+    if (tab === "overview") {
+      const ws = C.weightStats(pet);
+      const reminders = C.collectReminders({ pets: [pet], settings: state.settings }, today);
+      const facts = [
+        ["Born", pet.birthDate ? pet.birthDate + " (" + C.ageText(pet.birthDate, today) + ")" : "Not recorded"],
+        ["Adopted", pet.adoptionDate || "Not recorded"],
+        ["Color / markings", pet.color || "Not recorded"],
+        ["Microchip", pet.microchip || "Not recorded"],
+        ["Neutered / spayed", pet.neutered ? "Yes" : "No / not recorded"],
+        ["Latest weight", ws ? C.formatWeight(ws.latest.kg, unit) + " on " + ws.latest.date : "Not recorded"],
+        ["Veterinarian", [pet.vetName, pet.vetPhone].filter(Boolean).join(" · ") || "Not recorded"],
+        ["Emergency contact", pet.emergencyContact || "Not recorded"]
+      ];
+      html += '<div class="grid">' + facts.map(([k, v]) =>
+        '<div class="stat"><div class="lbl">' + esc(k) + '</div><div style="font-weight:700;margin-top:4px">' +
+        esc(v) + "</div></div>").join("") + "</div>";
+      if (pet.notes)
+        html += '<div class="card" style="margin-top:16px"><h3>Notes</h3><p class="muted" style="white-space:pre-wrap">' +
+          esc(pet.notes) + "</p></div>";
+      if (reminders.length)
+        html += '<div class="section-title"><h2>Reminders for ' + esc(pet.name) + "</h2></div>" +
+          reminders.map(reminderRow).join("");
+      html += "<br>" + disclaimerHtml();
+    } else if (tab === "vaccines") {
+      html += addRecordBtn("vaccines", "Vaccinations");
+      const list = pet.vaccines.slice().sort((a, b) =>
+        (a.nextDue || "9999") < (b.nextDue || "9999") ? -1 : 1);
+      html += list.length ? list.map((v) => recordRow(pet, "vaccines", v.name,
+        "Given " + (v.dateGiven || "not recorded") + " · Next due " +
+        (v.nextDue || "not recorded") + (v.clinic ? " · " + v.clinic : "") +
+        (v.batch ? " · Batch " + v.batch : "") + (v.notes ? " · " + v.notes : ""),
+        v.nextDue ? statusChip(C.dueStatus(v.nextDue, today, state.settings.reminderSoonDays)) : "",
+        v.id)).join("")
+        : '<p class="muted">No vaccinations recorded yet. Add each vaccine from the vaccination card, with its next due date.</p>';
+    } else if (tab === "medicines") {
+      html += addRecordBtn("medicines", "Medicines");
+      html += pet.medicines.length ? pet.medicines.map((m) => {
+        const adh = C.adherence(m, today, 30);
+        const left = C.stockDaysLeft(m);
+        const detail = (m.dose ? m.dose + " · " : "") + m.times.join(", ") +
+          (m.everyDays > 1 ? " · every " + m.everyDays + " days" : " · daily") +
+          " · from " + m.startDate + (m.endDate ? " to " + m.endDate : "") +
+          (m.active ? "" : " · Paused") +
+          (adh.percent !== null ? " · Adherence (30 days): " + adh.percent + "% (" +
+            adh.given + "/" + adh.scheduled + ")" : "") +
+          (left !== null ? " · Supply: about " + left + " days left" : "") +
+          (m.notes ? " · " + m.notes : "");
+        return recordRow(pet, "medicines", m.name, detail,
+          m.active ? '<span class="chip ok">Active</span>' : '<span class="chip">Paused</span>', m.id);
+      }).join("")
+        : '<p class="muted">No medicines recorded. Add schedules with dose times; doses then appear as a checklist on Today.</p>';
+      html += '<p class="small muted">Tap a dose on Today to mark it Given, Missed, or Skipped. ' +
+        "Only give medicines exactly as your veterinarian directed.</p>";
+    } else if (tab === "weights") {
+      const ws = C.weightStats(pet);
+      html += addRecordBtn("weights", "Weight history");
+      if (ws) {
+        html += '<div class="stats">' +
+          '<div class="stat"><div class="num">' + esc(C.formatWeight(ws.latest.kg, unit)) +
+          '</div><div class="lbl">Latest · ' + esc(ws.latest.date) + "</div></div>" +
+          '<div class="stat"><div class="num">' +
+          (ws.prev ? (ws.change > 0 ? "+" : "") + esc(C.formatWeight(Math.abs(ws.change), unit)) : "—") +
+          '</div><div class="lbl">Change since previous</div></div>' +
+          '<div class="stat"><div class="num">' + (ws.percent > 0 ? "+" : "") + ws.percent +
+          '%</div><div class="lbl">Total change · ' + ws.count + " weigh-ins</div></div></div>";
+      }
+      html += weightChart(pet);
+      const list = C.sortedWeights(pet).reverse();
+      html += list.length ? list.map((w) => recordRow(pet, "weights",
+        C.formatWeight(w.kg, unit), w.date + (w.notes ? " · " + w.notes : ""), "", w.id)).join("")
+        : '<p class="muted">No weigh-ins yet.</p>';
+    } else if (tab === "feedings") {
+      html += addRecordBtn("feedings", "Food and feeding");
+      html += pet.feedings.length ? pet.feedings.map((f) => {
+        const fedToday = f.log.filter((e) => e.date === today).length;
+        return recordRow(pet, "feedings", f.food,
+          (f.amount ? f.amount + " · " : "") +
+          (f.times.length ? "Meals at " + f.times.join(", ") : "No meal times") +
+          " · Fed today: " + fedToday + "/" + f.times.length +
+          (f.notes ? " · " + f.notes : ""), "", f.id);
+      }).join("")
+        : '<p class="muted">No feeding plans yet. Add the food, amount per meal, and meal times.</p>';
+    } else if (tab === "appointments") {
+      html += addRecordBtn("appointments", "Vet appointments");
+      const list = pet.appointments.slice().sort((a, b) => a.date < b.date ? 1 : -1);
+      html += list.length ? list.map((a) => recordRow(pet, "appointments", a.title,
+        a.date + (a.time ? " at " + a.time : "") + (a.clinic ? " · " + a.clinic : "") +
+        (a.reason ? " · " + a.reason : "") + (a.notes ? " · " + a.notes : ""),
+        a.status === "scheduled"
+          ? statusChip(C.dueStatus(a.date, today, state.settings.reminderSoonDays))
+          : '<span class="chip">' + esc(a.status) + "</span>", a.id)).join("")
+        : '<p class="muted">No appointments yet.</p>';
+    } else if (tab === "conditions") {
+      html += addRecordBtn("conditions", "Allergies and conditions");
+      html += pet.conditions.length ? pet.conditions.map((c) => recordRow(pet, "conditions",
+        c.name, (c.type === "allergy" ? "Allergy" : "Condition") + " · " + c.severity +
+        (c.since ? " · since " + c.since : "") + (c.notes ? " · " + c.notes : ""),
+        c.type === "allergy" ? '<span class="chip red">Allergy</span>' : "", c.id)).join("")
+        : '<p class="muted">Nothing recorded. Allergies recorded here appear in the emergency summary.</p>';
+    } else if (tab === "documents") {
+      html += addRecordBtn("documents", "Documents and notes");
+      html += pet.documents.length ? pet.documents.map((doc) =>
+        '<div class="row">' + (doc.photo
+          ? '<img src="' + doc.photo + '" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:12px;border:1px solid var(--gold-d)">'
+          : '<span aria-hidden="true" style="font-size:30px">🗂️</span>') +
+        '<div class="grow"><div class="title">' + esc(doc.title) + '</div><div class="detail">' +
+        esc(doc.type) + (doc.date ? " · " + esc(doc.date) : "") +
+        (doc.notes ? " · " + esc(doc.notes) : "") + "</div></div>" +
+        '<button type="button" class="ghost-btn" data-action="edit-record" data-kind="documents" data-pet="' +
+        pet.id + '" data-record="' + doc.id + '">Edit</button></div>').join("")
+        : '<p class="muted">No documents yet. Record certificates, insurance, and lab results, with an optional photo.</p>';
+    } else if (tab === "expenses") {
+      const sum = C.expenseSummary(pet, today);
+      const cur = state.settings.currency;
+      html += addRecordBtn("expenses", "Expenses");
+      html += '<div class="stats">' +
+        '<div class="stat"><div class="num">' + esc(C.formatMoney(sum.monthTotal, cur)) +
+        '</div><div class="lbl">This month</div></div>' +
+        '<div class="stat"><div class="num">' + esc(C.formatMoney(sum.yearTotal, cur)) +
+        '</div><div class="lbl">This year</div></div>' +
+        '<div class="stat"><div class="num">' + esc(C.formatMoney(sum.total, cur)) +
+        '</div><div class="lbl">All time · ' + sum.count + " entries</div></div></div>";
+      const cats = Object.entries(sum.byCategory).sort((a, b) => b[1] - a[1]);
+      if (cats.length)
+        html += '<p>' + cats.map(([k, v]) =>
+          '<span class="chip">' + esc(k) + ": " + esc(C.formatMoney(v, cur)) + "</span>").join(" ") + "</p>";
+      const list = pet.expenses.slice().sort((a, b) => a.date < b.date ? 1 : -1);
+      html += list.length ? list.map((e) => recordRow(pet, "expenses",
+        C.formatMoney(e.amount, cur) + " · " + e.category,
+        e.date + (e.description ? " · " + e.description : "") +
+        (e.notes ? " · " + e.notes : ""), "", e.id)).join("")
+        : '<p class="muted">No expenses yet.</p>';
+    }
+    return html;
+  }
+
+  /* ---------- Reminders / Search / Emergency / Guide / Settings ---------- */
+  function viewReminders() {
+    if (!state.pets.length)
+      return emptyHtml("No reminders yet", "Add a pet and records with due dates; PetForge will collect overdue and upcoming items here.",
+        '<p><button type="button" class="primary-btn" data-action="add-pet">+ Add pet</button></p>');
+    const reminders = C.collectReminders(state, C.todayStr());
+    if (!reminders.length)
+      return '<div class="card"><h3>All caught up 🐾</h3><p class="muted">Nothing is overdue, due today, or due within ' +
+        state.settings.reminderSoonDays + " days. Adjust the reminder window in Settings.</p></div>";
+    const groups = [["overdue", "Overdue"], ["due", "Due today"], ["soon", "Coming up"]];
+    return groups.map(([stateName, label]) => {
+      const items = reminders.filter((r) => r.state === stateName);
+      if (!items.length) return "";
+      return '<div class="section-title"><h2>' + label + " (" + items.length + ")</h2></div>" +
+        items.map(reminderRow).join("");
+    }).join("");
+  }
+  function viewSearch() {
+    let html = '<div class="search-box"><input id="searchInput" type="search" ' +
+      'placeholder="Search pets, vaccines, medicines, documents…" aria-label="Search all records" value="' +
+      esc(searchQuery) + '"></div>';
+    if (!searchQuery.trim())
+      return html + '<p class="muted">Search across every pet and record: names, breeds, ' +
+        "microchip numbers, vaccines, medicines, appointments, allergies, documents, foods, and expenses.</p>";
+    const hits = C.searchAll(state, searchQuery);
+    if (!hits.length)
+      return html + '<p class="muted">No matches for "' + esc(searchQuery) + '".</p>';
+    return html + hits.map((h) =>
+      '<div class="row"><div class="grow"><div class="title">' + esc(h.petName) +
+      " · " + esc(h.title) + '</div><div class="detail">' + esc(h.detail) + "</div></div>" +
+      '<button type="button" class="ghost-btn" data-action="open-pet" data-pet="' + h.petId +
+      '">Open</button></div>').join("");
+  }
+  function viewEmergency() {
+    const pet = currentPet();
+    if (!pet)
+      return emptyHtml("No pet selected", "Add a pet first; its emergency summary will appear here.",
+        '<p><button type="button" class="primary-btn" data-action="add-pet">+ Add pet</button></p>');
+    route.petId = pet.id;
+    return switcherHtml(pet.id) +
+      '<p class="muted">One-page summary for a pet sitter, boarding kennel, or emergency clinic. ' +
+      "Keep records current so this stays trustworthy.</p>" +
+      '<div class="emergency-sheet" id="emergencySheet">' +
+      esc(C.emergencySummary(pet, C.todayStr())) + "</div>" +
+      '<p class="no-print" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">' +
+      '<button type="button" class="primary-btn" data-action="emergency-copy">Copy summary</button>' +
+      '<button type="button" class="ghost-btn" data-action="emergency-download">Download text file</button>' +
+      '<button type="button" class="ghost-btn" data-action="emergency-print">Print</button></p>' +
+      disclaimerHtml();
+  }
+  function viewGuide() {
+    return '<div class="guide-body">' + window.PetForgeGuide.map((section) =>
+      "<h3>" + esc(section.title) + "</h3>" +
+      section.body.map((p) => "<p>" + esc(p) + "</p>").join("")).join("") + "</div>";
+  }
+  function viewSettings() {
+    const s = state.settings;
+    const pro = s.proUnlocked;
+    return '<div class="grid">' +
+      '<div class="card"><h3>Preferences</h3>' +
+      '<div class="field"><label for="setUnit">Weight unit</label><select id="setUnit">' +
+      '<option value="kg"' + (s.weightUnit === "kg" ? " selected" : "") + ">Kilograms (kg)</option>" +
+      '<option value="lb"' + (s.weightUnit === "lb" ? " selected" : "") + ">Pounds (lb)</option></select></div>" +
+      '<div class="field"><label for="setCurrency">Currency code (for expenses)</label>' +
+      '<input id="setCurrency" maxlength="3" value="' + esc(s.currency) + '" aria-describedby="curHelp">' +
+      '<p class="small faint" id="curHelp">Three-letter code such as USD, EUR, or GBP.</p></div>' +
+      '<div class="field"><label for="setSoon">Remind me this many days before a due date</label>' +
+      '<input id="setSoon" type="number" min="1" max="90" value="' + s.reminderSoonDays + '"></div>' +
+      '<button type="button" class="primary-btn" data-action="save-settings">Save preferences</button></div>' +
+
+      '<div class="card"><h3>Notifications</h3><p class="muted">Local reminders on this device ' +
+      "for overdue and upcoming items. Nothing is sent to a server.</p>" +
+      '<button type="button" class="ghost-btn" data-action="enable-notifications">Enable notifications</button>' +
+      '<p class="small faint" id="notifStatus"></p></div>' +
+
+      '<div class="card"><h3>Backup and restore</h3><p class="muted">Export one backup file with ' +
+      "all pets, records, and photos. Import validates every record before replacing current data.</p>" +
+      '<p style="display:flex;gap:10px;flex-wrap:wrap">' +
+      '<button type="button" class="primary-btn" data-action="export-backup">Export backup</button>' +
+      '<button type="button" class="ghost-btn" data-action="import-backup">Import backup</button></p>' +
+      '<input type="file" id="importFile" accept="application/json,.json" hidden aria-label="Choose backup file">' +
+      '<p class="small faint">Export a backup before changing devices or reinstalling.</p></div>' +
+
+      '<div class="card"><h3>PetForge Pro ' + (pro ? '<span class="pro-badge">ACTIVE</span>' : "") + "</h3>" +
+      '<p class="muted">The free version is complete for record keeping: unlimited pets, vaccines, ' +
+      "medicines, weight, feeding, appointments, health, documents, expenses, reminders, search, " +
+      "backup, and emergency summaries.</p>" +
+      "<p class=\"muted\">Pro is planned to add multi-device sync, family sharing, vet-ready PDF " +
+      "reports, and priority support. When Pro is available through official A.R.J channels, " +
+      "activate it here with the license key you receive. This build contains no payment " +
+      "processing and never asks for card details.</p>" +
+      (pro ? '<p><span class="chip ok">Pro license active on this device</span></p>' +
+        '<button type="button" class="ghost-btn" data-action="remove-license">Remove license from this device</button>'
+        : '<div class="field"><label for="licenseKey">License key</label>' +
+          '<input id="licenseKey" placeholder="PF-XXXX-XXXX-XXXX-XX" autocomplete="off" spellcheck="false"></div>' +
+          '<button type="button" class="primary-btn" data-action="activate-license">Activate Pro</button>') +
+      "</div>" +
+
+      '<div class="card"><h3>Sample data</h3><p class="muted">Load two sample pets to explore. ' +
+      "This replaces current data, so export a backup first if needed.</p>" +
+      '<button type="button" class="ghost-btn" data-action="load-sample">Load sample pets</button></div>' +
+
+      '<div class="card"><h3>Delete all data</h3><p class="muted">Permanently deletes every pet ' +
+      "and record stored on this device. Export a backup first if you may need them.</p>" +
+      '<button type="button" class="danger-btn" data-action="clear-data">Delete all data</button></div>' +
+      "</div><br>" + disclaimerHtml() +
+      '<p class="small faint">PetForge · FORGE · by A.R.J · github.com/ARJ-CODEX · ' +
+      "Proprietary A.R.J License. Works offline; data stays on this device.</p>";
+  }
+
+  /* ---------- render ---------- */
+  const TITLES = {
+    today: ["Today", "Doses, feedings, and what needs attention"],
+    pets: ["Pets", "Every pet profile in one place"],
+    reminders: ["Reminders", "Overdue, due today, and coming up"],
+    search: ["Search", "Find any pet or record"],
+    emergency: ["Emergency summary", "Share with a sitter or clinic"],
+    guide: ["Guide", "How PetForge works"],
+    settings: ["Settings", "Preferences, backup, and Pro"]
+  };
+  function render() {
+    renderNav();
+    const back = $("#backBtn");
+    const add = $("#addBtn");
+    let title, sub, html;
+    if (route.view === "pet") {
+      const pet = currentPet();
+      title = pet ? pet.name : "Pets";
+      sub = pet ? pet.species + (pet.breed ? " · " + pet.breed : "") : "";
+      html = viewPet();
+      back.hidden = false;
+      add.textContent = "+ Add pet";
+    } else {
+      [title, sub] = TITLES[route.view] || TITLES.today;
+      html = { today: viewToday, pets: viewPets, reminders: viewReminders,
+        search: viewSearch, emergency: viewEmergency, guide: viewGuide,
+        settings: viewSettings }[route.view]();
+      back.hidden = route.view === "today";
+      add.textContent = "+ Add pet";
+    }
+    $("#viewTitle").textContent = title;
+    $("#viewSub").textContent = sub;
+    const view = $("#view");
+    view.innerHTML = html;
+    view.classList.remove("view-enter");
+    void view.offsetWidth; // restart the entrance animation
+    view.classList.add("view-enter");
+    const search = $("#searchInput");
+    if (search) {
+      search.addEventListener("input", () => {
+        searchQuery = search.value;
+        const pos = search.selectionStart;
+        render();
+        const again = $("#searchInput");
+        if (again) { again.focus(); again.setSelectionRange(pos, pos); }
+      });
+    }
+  }
+
+  /* ---------- modal forms ---------- */
+  let modalStack = [];
+  function closeModal(force) {
+    const top = modalStack[modalStack.length - 1];
+    if (!top) return true;
+    if (!force && top.isDirty && top.isDirty()) {
+      openConfirm("Discard changes?",
+        "You have unsaved changes in this form. Discard them?",
+        "Discard", () => { closeModal(true); closeModal(true); });
+      return false;
+    }
+    modalStack.pop();
+    const reduce = window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce) top.el.remove();
+    else {
+      top.el.classList.add("closing");
+      later(() => top.el.remove(), 190);
+    }
+    if (top.returnFocus && document.contains(top.returnFocus)) top.returnFocus.focus();
+    return true;
+  }
+  function openModal(html, options) {
+    const backdrop = document.createElement("div");
+    backdrop.className = "modal-backdrop";
+    backdrop.innerHTML = '<div class="modal" role="dialog" aria-modal="true" aria-label="' +
+      esc((options && options.label) || "Dialog") + '">' + html + "</div>";
+    $("#modalRoot").appendChild(backdrop);
+    const entry = { el: backdrop, isDirty: options && options.isDirty,
+      returnFocus: document.activeElement };
+    modalStack.push(entry);
+    backdrop.addEventListener("mousedown", (e) => {
+      if (e.target === backdrop) closeModal(false);
+    });
+    backdrop.addEventListener("keydown", (e) => {
+      if (e.key === "Tab") { // keep focus inside the dialog
+        const focusables = backdrop.querySelectorAll(
+          "button,input,select,textarea,[tabindex]");
+        const list = Array.from(focusables).filter((el) => !el.disabled && el.offsetParent !== null);
+        if (!list.length) return;
+        const first = list[0], last = list[list.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    });
+    const firstField = backdrop.querySelector("input,select,textarea,button.primary-btn,button");
+    if (firstField) later(() => firstField.focus(), 30);
+    return backdrop;
+  }
+  function openConfirm(title, text, confirmLabel, onConfirm) {
+    const el = openModal(
+      '<div class="modal-head"><h2>' + esc(title) + "</h2>" +
+      '<button type="button" class="icon-btn" data-close aria-label="Close">✕</button></div>' +
+      '<p class="muted">' + esc(text) + "</p>" +
+      '<div class="modal-actions"><button type="button" class="ghost-btn" data-close>Cancel</button>' +
+      '<button type="button" class="primary-btn" data-confirm>' + esc(confirmLabel) +
+      "</button></div>", { label: title });
+    el.querySelector("[data-confirm]").addEventListener("click", () => {
+      closeModal(true); onConfirm();
+    });
+    el.querySelectorAll("[data-close]").forEach((b) =>
+      b.addEventListener("click", () => closeModal(true)));
+  }
+
+  function fieldHtml(field, value) {
+    const id = "f-" + field.name;
+    const label = '<label for="' + id + '">' + esc(field.label) +
+      (field.required ? " *" : "") + "</label>";
+    if (field.type === "checkbox") {
+      return '<div class="check-field"><input type="checkbox" id="' + id +
+        '" name="' + field.name + '"' + (value ? " checked" : "") + ">" +
+        '<label for="' + id + '" style="margin:0">' + esc(field.label) + "</label></div>";
+    }
+    if (field.type === "select") {
+      return '<div class="field">' + label + '<select id="' + id + '" name="' + field.name + '">' +
+        field.options.map((o) => '<option value="' + esc(o) + '"' +
+          (o === value ? " selected" : "") + ">" + esc(o) + "</option>").join("") +
+        "</select></div>";
+    }
+    if (field.type === "textarea") {
+      return '<div class="field">' + label + '<textarea id="' + id + '" name="' +
+        field.name + '" maxlength="4000">' + esc(value || "") + "</textarea></div>";
+    }
+    if (field.type === "photo") {
+      return '<div class="field">' + label +
+        '<input type="file" id="' + id + '" accept="image/png,image/jpeg,image/webp,image/gif">' +
+        '<input type="hidden" name="' + field.name + '" value="">' +
+        (value ? '<img class="photo-preview" data-photo-preview src="' + value + '" alt="">' : "") +
+        '<p class="small faint">JPG, PNG, WebP, or GIF. Reduced automatically.</p></div>';
+    }
+    const inputType = { date: "date", time: "time", number: "number",
+      tel: "tel", text: "text" }[field.type] || "text";
+    return '<div class="field">' + label + '<input type="' + inputType + '" id="' + id +
+      '" name="' + field.name + '" value="' + esc(value == null ? "" : value) + '"' +
+      (field.placeholder ? ' placeholder="' + esc(field.placeholder) + '"' : "") +
+      (field.step ? ' step="' + field.step + '"' : "") +
+      (field.min !== undefined ? ' min="' + field.min + '"' : "") +
+      ' maxlength="500"></div>';
+  }
+
+  function openForm(config) {
+    // config: {title, fields, values, saveLabel, onSave, onDelete}
+    let dirty = false;
+    let photoValue = config.values.photo || "";
+    const rows = [];
+    for (let i = 0; i < config.fields.length; i++) {
+      const f = config.fields[i];
+      if (f.half && config.fields[i + 1] && config.fields[i + 1].half) {
+        rows.push('<div class="field-row">' + fieldHtml(f, config.values[f.name]) +
+          fieldHtml(config.fields[i + 1], config.values[config.fields[i + 1].name]) + "</div>");
+        i++;
+      } else rows.push(fieldHtml(f, config.values[f.name]));
+    }
+    const el = openModal(
+      '<div class="modal-head"><h2>' + esc(config.title) + "</h2>" +
+      '<button type="button" class="icon-btn" data-close aria-label="Close">✕ Close</button></div>' +
+      '<div class="form-error" data-error hidden></div>' +
+      "<form novalidate>" + rows.join("") +
+      '<div class="modal-actions">' +
+      (config.onDelete
+        ? '<button type="button" class="danger-btn" data-delete>Delete</button>' : "") +
+      '<button type="button" class="ghost-btn" data-close>Cancel</button>' +
+      '<button type="submit" class="primary-btn">' + esc(config.saveLabel || "Save") +
+      "</button></div></form>",
+      { label: config.title, isDirty: () => dirty });
+    const form = el.querySelector("form");
+    form.addEventListener("input", () => { dirty = true; });
+    el.querySelectorAll("[data-close]").forEach((b) =>
+      b.addEventListener("click", () => closeModal(false)));
+    const deleteBtn = el.querySelector("[data-delete]");
+    if (deleteBtn) deleteBtn.addEventListener("click", () => {
+      openConfirm("Delete this record?", "This cannot be undone.",
+        "Delete", () => { closeModal(true); config.onDelete(); });
+    });
+    const photoInput = form.querySelector('input[type="file"]');
+    if (photoInput) {
+      photoInput.addEventListener("change", () => {
+        const file = photoInput.files && photoInput.files[0];
+        if (!file) return;
+        downscalePhoto(file, (dataUrl, error) => {
+          if (error) { showError(error); return; }
+          photoValue = dataUrl; dirty = true;
+          let preview = form.querySelector("[data-photo-preview]");
+          if (!preview) {
+            preview = document.createElement("img");
+            preview.className = "photo-preview";
+            preview.setAttribute("data-photo-preview", "");
+            photoInput.after(preview);
+          }
+          preview.src = dataUrl;
+        });
+      });
+    }
+    function showError(message) {
+      const box = el.querySelector("[data-error]");
+      box.textContent = message; box.hidden = false;
+      box.scrollIntoView({ block: "nearest" });
+    }
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const values = {};
+      for (const f of config.fields) {
+        if (f.type === "photo") { values[f.name] = photoValue; continue; }
+        const input = form.elements[f.name];
+        if (!input) continue;
+        values[f.name] = f.type === "checkbox" ? input.checked : input.value.trim();
+        if (f.required && !values[f.name]) {
+          showError(f.label + " is required."); input.focus(); return;
+        }
+        if (f.type === "date" && values[f.name] && !C.isDateStr(values[f.name])) {
+          showError(f.label + " must be a valid date."); input.focus(); return;
+        }
+      }
+      const error = config.onSave(values);
+      if (error) { showError(error); return; }
+      dirty = false;
+      closeModal(true);
+    });
+  }
+  function downscalePhoto(file, done) {
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
+      done("", "Choose a JPG, PNG, WebP, or GIF image."); return;
+    }
+    if (file.size > 20000000) { done("", "That image is too large."); return; }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const max = 640;
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      done(canvas.toDataURL("image/jpeg", 0.82), "");
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); done("", "That image could not be read."); };
+    img.src = url;
+  }
+  function parseTimes(text) {
+    return String(text || "").split(/[,\s]+/).filter(Boolean);
+  }
+
+  /* ---------- pet form ---------- */
+  function openPetForm(pet) {
+    const isNew = !pet;
+    const values = pet ? Object.assign({}, pet) : {
+      name: "", species: "Dog", breed: "", sex: "Unknown", birthDate: "",
+      adoptionDate: "", color: "", microchip: "", neutered: false, photo: "",
+      vetName: "", vetPhone: "", emergencyContact: "", notes: ""
+    };
+    openForm({
+      title: isNew ? "Add pet" : "Edit " + pet.name,
+      saveLabel: isNew ? "Add pet" : "Save profile",
+      values,
+      fields: [
+        { name: "name", label: "Name", required: true, placeholder: "e.g. Milo" },
+        { name: "photo", label: "Photo", type: "photo" },
+        { name: "species", label: "Species", type: "select", options: C.SPECIES, half: true },
+        { name: "breed", label: "Breed", half: true },
+        { name: "sex", label: "Sex", type: "select", options: ["Female", "Male", "Unknown"], half: true },
+        { name: "color", label: "Color / markings", half: true },
+        { name: "birthDate", label: "Birth date", type: "date", half: true },
+        { name: "adoptionDate", label: "Adoption date", type: "date", half: true },
+        { name: "microchip", label: "Microchip number", half: true },
+        { name: "neutered", label: "Neutered / spayed", type: "checkbox", half: true },
+        { name: "vetName", label: "Veterinarian / clinic", half: true },
+        { name: "vetPhone", label: "Vet phone", type: "tel", half: true },
+        { name: "emergencyContact", label: "Emergency contact" },
+        { name: "notes", label: "Notes", type: "textarea" }
+      ],
+      onSave: (v) => {
+        if (isNew) {
+          const created = C.sanitizePet(Object.assign({}, v, { id: C.uid("pet") }));
+          if (!created) return "Please enter a name.";
+          state.pets.push(created);
+          save(); toast(created.name + " added 🐾");
+          go("pet", created.id, "overview");
+        } else {
+          const merged = C.sanitizePet(Object.assign({}, pet, v));
+          if (!merged) return "Please enter a name.";
+          state.pets[state.pets.indexOf(pet)] = merged;
+          save(); toast("Profile saved."); render();
+        }
+        return "";
+      },
+      onDelete: isNew ? null : () => {
+        state.pets = state.pets.filter((p) => p.id !== pet.id);
+        save(); toast(pet.name + " deleted."); go("pets", null);
+      }
+    });
+  }
+
+  /* ---------- record forms ---------- */
+  function recordSchemas(pet) {
+    const unit = state.settings.weightUnit;
+    return {
+      vaccines: { label: "vaccination", fields: [
+        { name: "name", label: "Vaccine name", required: true, placeholder: "e.g. Rabies" },
+        { name: "dateGiven", label: "Date given", type: "date", half: true },
+        { name: "nextDue", label: "Next due date", type: "date", half: true },
+        { name: "clinic", label: "Clinic", half: true },
+        { name: "batch", label: "Batch number", half: true },
+        { name: "notes", label: "Notes", type: "textarea" } ] },
+      medicines: { label: "medicine", fields: [
+        { name: "name", label: "Medicine name", required: true },
+        { name: "dose", label: "Dose", placeholder: "e.g. 1 tablet, 2.5 ml", half: true },
+        { name: "times", label: "Times (comma separated)", placeholder: "08:00, 20:00", half: true },
+        { name: "everyDays", label: "Repeat every (days)", type: "number", min: 1, step: 1, half: true },
+        { name: "stock", label: "Doses remaining in stock", type: "number", min: 0, step: 1, half: true },
+        { name: "startDate", label: "Start date", type: "date", half: true },
+        { name: "endDate", label: "End date (optional)", type: "date", half: true },
+        { name: "active", label: "Active schedule", type: "checkbox" },
+        { name: "notes", label: "Notes", type: "textarea" } ] },
+      weights: { label: "weigh-in", fields: [
+        { name: "date", label: "Date", type: "date", required: true, half: true },
+        { name: "weightValue", label: "Weight (" + unit + ")", type: "number",
+          min: 0, step: "any", required: true, half: true },
+        { name: "notes", label: "Notes", type: "textarea" } ] },
+      feedings: { label: "feeding plan", fields: [
+        { name: "food", label: "Food", required: true, placeholder: "e.g. Dry food, lamb recipe" },
+        { name: "amount", label: "Amount per meal", placeholder: "e.g. 180 g", half: true },
+        { name: "times", label: "Meal times (comma separated)", placeholder: "07:30, 18:30", half: true },
+        { name: "notes", label: "Notes", type: "textarea" } ] },
+      appointments: { label: "appointment", fields: [
+        { name: "title", label: "Title", required: true, placeholder: "e.g. Annual health check" },
+        { name: "date", label: "Date", type: "date", required: true, half: true },
+        { name: "time", label: "Time", type: "time", half: true },
+        { name: "clinic", label: "Clinic", half: true },
+        { name: "status", label: "Status", type: "select",
+          options: ["scheduled", "done", "cancelled"], half: true },
+        { name: "reason", label: "Reason" },
+        { name: "notes", label: "Notes", type: "textarea" } ] },
+      conditions: { label: "allergy / condition", fields: [
+        { name: "name", label: "Name", required: true, placeholder: "e.g. Chicken protein" },
+        { name: "type", label: "Type", type: "select", options: ["allergy", "condition"], half: true },
+        { name: "severity", label: "Severity", type: "select",
+          options: ["mild", "moderate", "severe"], half: true },
+        { name: "since", label: "Known since", type: "date" },
+        { name: "notes", label: "Notes", type: "textarea" } ] },
+      documents: { label: "document", fields: [
+        { name: "title", label: "Title", required: true },
+        { name: "type", label: "Type", placeholder: "Certificate, Insurance, Lab result…", half: true },
+        { name: "date", label: "Date", type: "date", half: true },
+        { name: "photo", label: "Photo of document (optional)", type: "photo" },
+        { name: "notes", label: "Notes", type: "textarea" } ] },
+      expenses: { label: "expense", fields: [
+        { name: "date", label: "Date", type: "date", required: true, half: true },
+        { name: "amount", label: "Amount (" + state.settings.currency + ")",
+          type: "number", min: 0, step: "any", required: true, half: true },
+        { name: "category", label: "Category", type: "select", options: C.EXPENSE_CATEGORIES },
+        { name: "description", label: "Description" },
+        { name: "notes", label: "Notes", type: "textarea" } ] }
+    };
+  }
+  function openRecordForm(pet, kind, record) {
+    const schema = recordSchemas(pet)[kind];
+    const isNew = !record;
+    const today = C.todayStr();
+    const values = Object.assign({
+      date: today, dateGiven: today, startDate: today, times: "08:00",
+      everyDays: 1, active: true, status: "scheduled", type: "allergy",
+      severity: "moderate", category: "Veterinary", photo: ""
+    }, record || {});
+    if (record && Array.isArray(record.times)) values.times = record.times.join(", ");
+    if (kind === "weights" && record)
+      values.weightValue = state.settings.weightUnit === "lb"
+        ? Math.round(C.kgToLb(record.kg) * 100) / 100 : record.kg;
+    openForm({
+      title: (isNew ? "Add " : "Edit ") + schema.label + " · " + pet.name,
+      saveLabel: isNew ? "Add" : "Save",
+      values, fields: schema.fields,
+      onSave: (v) => {
+        const data = Object.assign({}, record || {}, v);
+        if (kind === "medicines" || kind === "feedings") {
+          data.times = parseTimes(v.times);
+          if (kind === "medicines" && !data.times.some((t) => C.isTimeStr(t)))
+            return "Enter at least one dose time such as 08:00.";
+          if (data.times.some((t) => !C.isTimeStr(t)))
+            return "Times must look like 08:00, 20:00.";
+        }
+        if (kind === "weights") {
+          const value = parseFloat(v.weightValue);
+          if (!Number.isFinite(value) || value <= 0)
+            return "Enter a weight greater than zero.";
+          data.kg = state.settings.weightUnit === "lb" ? C.lbToKg(value) : value;
+          delete data.weightValue;
+        }
+        if (kind === "expenses") {
+          data.amount = parseFloat(v.amount);
+          if (!Number.isFinite(data.amount) || data.amount < 0)
+            return "Enter an amount of zero or more.";
+        }
+        if (isNew) data.id = C.uid(kind.slice(0, 4));
+        const probe = C.sanitizePet(Object.assign({}, pet,
+          { [kind]: [data] }));
+        const clean = probe && probe[kind][0];
+        if (!clean) return "Some values are not valid. Please check the form.";
+        if (isNew) pet[kind].push(clean);
+        else pet[kind][pet[kind].indexOf(record)] = clean;
+        save(); toast("Saved."); render();
+        return "";
+      },
+      onDelete: isNew ? null : () => {
+        pet[kind] = pet[kind].filter((r) => r.id !== record.id);
+        save(); toast("Deleted."); render();
+      }
+    });
+  }
+
+  /* ---------- downloads / backup ---------- */
+  function download(filename, text, type) {
+    const blob = new Blob([text], { type: type || "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    later(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  /* ---------- notifications (local only) ---------- */
+  function scheduleNativeReminders() {
+    try {
+      const cap = window.Capacitor;
+      const plugin = cap && cap.Plugins && cap.Plugins.LocalNotifications;
+      if (!plugin) return;
+      const reminders = C.collectReminders(state, C.todayStr())
+        .filter((r) => r.days >= 0).slice(0, 30);
+      plugin.requestPermissions().then((perm) => {
+        if (perm.display !== "granted") return;
+        return plugin.cancel({ notifications: reminders.map((_, i) => ({ id: 1000 + i })) })
+          .catch(() => {})
+          .then(() => plugin.schedule({ notifications: reminders.map((r, i) => {
+            const when = new Date(r.date + "T" + (r.time || "09:00") + ":00");
+            return { id: 1000 + i, title: "PetForge: " + r.petName,
+              body: r.title + " — " + r.label, schedule: { at: when } };
+          }).filter((n) => n.schedule.at > new Date()) }));
+      }).catch(() => {});
+    } catch (e) { /* native bridge unavailable; in-app reminders still work */ }
+  }
+  function notifyNow(title, body) {
+    try {
+      if (window.petforgeDesktop && window.petforgeDesktop.notify) {
+        window.petforgeDesktop.notify(title, body); return true;
+      }
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification(title, { body, icon: "icon-192.png" }); return true;
+      }
+    } catch (e) { /* fall through */ }
+    return false;
+  }
+
+  /* ---------- actions ---------- */
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-action]");
+    if (!btn) return;
+    const action = btn.dataset.action;
+    const pet = btn.dataset.pet ? petById(btn.dataset.pet) : currentPet();
+    if (action === "nav") go(btn.dataset.view);
+    else if (action === "open-pet" && pet) go("pet", pet.id, "overview");
+    else if (action === "switch-pet" && pet) {
+      route.petId = pet.id; render();
+    }
+    else if (action === "tab") { route.tab = btn.dataset.tab; render(); }
+    else if (action === "add-pet") openPetForm(null);
+    else if (action === "edit-pet" && pet) openPetForm(pet);
+    else if (action === "add-record" && pet) openRecordForm(pet, btn.dataset.kind, null);
+    else if (action === "edit-record" && pet) {
+      const record = pet[btn.dataset.kind].find((r) => r.id === btn.dataset.record);
+      if (record) openRecordForm(pet, btn.dataset.kind, record);
+    }
+    else if (action === "dose-cycle" && pet) {
+      const med = pet.medicines.find((m) => m.id === btn.dataset.med);
+      if (!med) return;
+      const today = C.todayStr();
+      const current = C.doseStatus(med, today, btn.dataset.time);
+      const next = current === "" ? "given" : current === "given" ? "missed" :
+        current === "missed" ? "skipped" : "";
+      btn.classList.add("success-pop");
+      C.setDose(med, today, btn.dataset.time, next);
+      if (next === "given" && typeof med.stock === "number" && med.stock > 0)
+        med.stock = Math.max(0, med.stock - 1);
+      save(); render();
+      toast(next ? med.name + " marked " + next + "." : "Dose cleared.");
+    }
+    else if (action === "feed-toggle" && pet) {
+      const feed = pet.feedings.find((f) => f.id === btn.dataset.feed);
+      if (!feed) return;
+      const today = C.todayStr();
+      const exists = feed.log.some((x) => x.date === today && x.time === btn.dataset.time);
+      feed.log = exists
+        ? feed.log.filter((x) => !(x.date === today && x.time === btn.dataset.time))
+        : feed.log.concat([{ date: today, time: btn.dataset.time }]);
+      btn.classList.add("success-pop");
+      save(); render();
+      toast(exists ? "Feeding unmarked." : pet.name + " fed 🐾");
+    }
+    else if (action === "load-sample") {
+      const load = () => {
+        state = C.sampleState(C.todayStr());
+        route.petId = state.pets[0] ? state.pets[0].id : null;
+        save(); toast("Sample pets loaded."); go("today");
+      };
+      if (state.pets.length)
+        openConfirm("Load sample pets?",
+          "This replaces your current pets and records. Export a backup first if needed.",
+          "Replace with samples", load);
+      else load();
+    }
+    else if (action === "export-backup") {
+      download("petforge-backup-" + C.todayStr() + ".json", C.exportBackup(state));
+      toast("Backup exported.");
+    }
+    else if (action === "import-backup") {
+      const input = $("#importFile");
+      if (input) input.click();
+    }
+    else if (action === "emergency-copy" && pet) {
+      const text = C.emergencySummary(pet, C.todayStr());
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text)
+          .then(() => toast("Emergency summary copied."))
+          .catch(() => toast("Copy failed; use Download instead."));
+      } else toast("Copy is unavailable here; use Download instead.");
+    }
+    else if (action === "emergency-download" && pet) {
+      download("petforge-emergency-" + pet.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".txt",
+        C.emergencySummary(pet, C.todayStr()), "text/plain");
+      toast("Emergency summary downloaded.");
+    }
+    else if (action === "emergency-print") window.print();
+    else if (action === "save-settings") {
+      const unit = $("#setUnit").value;
+      const currency = $("#setCurrency").value.trim().toUpperCase();
+      const soon = parseInt($("#setSoon").value, 10);
+      if (!/^[A-Z]{3}$/.test(currency)) { toast("Currency must be a 3-letter code."); return; }
+      state.settings.weightUnit = unit === "lb" ? "lb" : "kg";
+      state.settings.currency = currency;
+      state.settings.reminderSoonDays =
+        Number.isFinite(soon) ? Math.min(90, Math.max(1, soon)) : 14;
+      save(); toast("Preferences saved."); render();
+    }
+    else if (action === "enable-notifications") {
+      scheduleNativeReminders();
+      const status = $("#notifStatus");
+      if (window.petforgeDesktop) {
+        notifyNow("PetForge", "Notifications are on. Reminders stay on this device.");
+        if (status) status.textContent = "Desktop notifications are on.";
+      } else if ("Notification" in window) {
+        Notification.requestPermission().then((perm) => {
+          if (status) status.textContent = perm === "granted"
+            ? "Notifications are on. Reminders stay on this device."
+            : "Notifications were not allowed. In-app reminders still work.";
+          if (perm === "granted")
+            notifyNow("PetForge", "Notifications are on. Reminders stay on this device.");
+        }).catch(() => { if (status) status.textContent = "Notifications are unavailable here."; });
+      } else if (status) {
+        status.textContent = "Notifications are unavailable here. In-app reminders still work.";
+      }
+    }
+    else if (action === "activate-license") {
+      const key = $("#licenseKey").value.trim().toUpperCase();
+      if (!C.validateLicenseKey(key)) {
+        toast("That license key is not valid. Check it and try again.");
+        return;
+      }
+      state.settings.licenseKey = key;
+      state.settings.proUnlocked = true;
+      save(); toast("PetForge Pro activated. Thank you."); render();
+    }
+    else if (action === "remove-license") {
+      state.settings.licenseKey = "";
+      state.settings.proUnlocked = false;
+      save(); toast("License removed from this device."); render();
+    }
+    else if (action === "clear-data") {
+      openConfirm("Delete all data?",
+        "Every pet and record on this device will be permanently deleted.",
+        "Delete everything", () => {
+          state = C.emptyState(); route.petId = null;
+          save(); toast("All data deleted."); go("today");
+        });
+    }
+  });
+  document.addEventListener("change", (e) => {
+    if (e.target.id !== "importFile") return;
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > C.LIMITS.importBytes) { toast("That backup file is too large."); return; }
+    file.text().then((text) => {
+      const result = C.importBackup(text);
+      if (!result.ok) { toast(result.error); return; }
+      openConfirm("Import backup?",
+        "Import " + result.petCount + " pet(s) and replace current data?" +
+        (result.dropped ? " " + result.dropped + " invalid pet record(s) will be skipped." : ""),
+        "Import and replace", () => {
+          state = result.state;
+          route.petId = state.pets[0] ? state.pets[0].id : null;
+          save(); toast("Backup imported."); go("today");
+        });
+    }).catch(() => toast("That file could not be read."));
+  });
+  $("#backBtn").addEventListener("click", () => {
+    if (route.view === "pet") go("pets");
+    else go("today");
+  });
+  $("#addBtn").addEventListener("click", () => openPetForm(null));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && modalStack.length) closeModal(false);
+  });
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredInstall = e;
+    $("#installBtn").hidden = false;
+  });
+  $("#installBtn").addEventListener("click", () => {
+    if (!deferredInstall) return;
+    deferredInstall.prompt();
+    deferredInstall.userChoice.finally(() => {
+      deferredInstall = null; $("#installBtn").hidden = true;
+    });
+  });
+
+  /* ---------- platform bridges ---------- */
+  try {
+    const cap = window.Capacitor;
+    const appPlugin = cap && cap.Plugins && cap.Plugins.App;
+    if (appPlugin && appPlugin.addListener) {
+      appPlugin.addListener("backButton", () => {
+        if (modalStack.length) { closeModal(false); return; }
+        if (route.view === "pet") { go("pets"); return; }
+        if (route.view !== "today") { go("today"); return; }
+        if (appPlugin.exitApp) appPlugin.exitApp();
+      });
+      appPlugin.addListener("appStateChange", (s) => {
+        if (s && s.isActive) { render(); scheduleNativeReminders(); }
+      });
+    }
+  } catch (e) { /* not running under Capacitor */ }
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+
+  /* ---------- init ---------- */
+  if (state.pets.length) route.petId = state.pets[0].id;
+  render();
+  scheduleNativeReminders();
+  const urgent = C.collectReminders(state, C.todayStr())
+    .filter((r) => r.state === "overdue" || r.state === "due");
+  if (urgent.length && "Notification" in window &&
+      Notification.permission === "granted") {
+    notifyNow("PetForge reminders",
+      urgent.length + " item(s) overdue or due today. Open PetForge to review.");
+  }
+})();
