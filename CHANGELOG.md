@@ -4,6 +4,20 @@ All notable changes to PetForge are recorded here. Dates use ISO format.
 
 ## Unreleased
 
+
+- Added an opt-in contributor-credit policy for verified bug reporters, with consent, privacy, and anti-spam safeguards.
+- Re-review hardening: multi-tab edits can no longer silently overwrite
+  newer data (the other tab's data is reloaded and the conflict is
+  explained); corrupt saved data of the wrong shape is preserved with a
+  downloadable copy instead of crashing or being discarded; a failed
+  storage-full save never shows a success message and Undo stays
+  available; restoring the automatic backup rolls it back if the restore
+  cannot be saved; an import retries without the automatic copy if that
+  copy itself pushed storage over quota. The service worker (v3) now
+  installs even if a binary icon is missing. Long lists and charts are
+  capped/sampled for rendering with an honest note, and adherence and
+  reminder scans use an indexed dose lookup.
+
 - Data-safety hardening: persistent storage-full warning that a success
   message cannot hide, unreadable saved data preserved instead of discarded,
   import preview with counts and skipped-record reporting, one automatic

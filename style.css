@@ -241,11 +241,11 @@ button{font-family:inherit}
     background:linear-gradient(180deg,#171724,#0b0b0f)}
   .brand,.rail-foot{display:none}
   #navList{flex-direction:row;flex:1;justify-content:space-around;gap:2px}
-  .nav-btn{flex-direction:column;gap:2px;padding:7px 2px;font-size:11px;text-align:center;
+  .nav-btn{flex-direction:column;gap:2px;padding:7px 2px;font-size:12px;text-align:center;
     border-radius:12px;position:relative}
   .nav-btn .paw{font-size:20px}
   .nav-btn:hover{transform:none}
-  .nav-badge{position:absolute;top:0;right:2px;margin:0;padding:0 6px;font-size:10.5px}
+  .nav-badge{position:absolute;top:0;right:2px;margin:0;padding:0 6px;font-size:11px}
   .install-btn{display:none}
   main{padding:16px 15px 110px}
   .field-row{grid-template-columns:1fr}

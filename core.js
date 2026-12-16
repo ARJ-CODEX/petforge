@@ -298,6 +298,13 @@
     const entry = med.doseLog.find((e) => e.date === dateStr && e.time === time);
     return entry ? entry.status : "";
   }
+  /* Indexed lookup for bulk scans: a linear find per scheduled dose makes
+     adherence/reminders quadratic in the dose-log length. */
+  function doseMap(med) {
+    const map = new Map();
+    for (const e of med.doseLog) map.set(e.date + " " + e.time, e.status);
+    return map;
+  }
   function setDose(med, dateStr, time, status) {
     // Lightweight update: the log is already sanitized, so re-validating
     // every entry on each tap would make long histories sluggish.
@@ -314,14 +321,15 @@
     // History counts even while paused; only the active flag is ignored.
     const probe = Object.assign({}, med, { active: true });
     let scheduled = 0, given = 0;
+    const doses = doseMap(med);
     for (let d = start; d <= end; d = addDays(d, 1)) {
       if (!medicineDueOn(probe, d)) continue;
       for (const t of med.times) {
         // A dose later today is not yet due, unless already recorded.
         if (d === end && isTimeStr(nowTime) && t > nowTime &&
-            !doseStatus(med, d, t)) continue;
+            !doses.get(d + " " + t)) continue;
         scheduled++;
-        if (doseStatus(med, d, t) === "given") given++;
+        if (doses.get(d + " " + t) === "given") given++;
       }
     }
     return { scheduled, given,
@@ -339,7 +347,7 @@
     const soon = soonDays == null ? state.settings.reminderSoonDays : soonDays;
     const items = [];
     for (const pet of state.pets) {
-      for (const v of pet.vaccines) {
+      for (const v of pet.vaccines.slice(0, 200)) {
         if (!v.nextDue) continue;
         const s = dueStatus(v.nextDue, t, soon);
         if (s.state === "ok") continue;
@@ -359,11 +367,12 @@
       for (const m of pet.medicines) {
         if (!m.active) continue;
         // Missed doses in the last 7 days (excluding today, handled below).
+        const doses = doseMap(m);
         for (let back = 1; back <= 7; back++) {
           const d = addDays(t, -back);
           if (!medicineDueOn(m, d)) continue;
           for (const time of m.times) {
-            if (!doseStatus(m, d, time)) {
+            if (!doses.get(d + " " + time)) {
               items.push({ kind: "medicine-missed", petId: pet.id, petName: pet.name,
                 recordId: m.id, title: m.name + " dose not recorded",
                 date: d, time, state: "overdue", days: -back,
@@ -392,10 +401,11 @@
     for (const pet of state.pets) {
       for (const m of pet.medicines) {
         if (!medicineDueOn(m, dateStr)) continue;
+        const doses = doseMap(m);
         for (const time of m.times) {
           out.push({ petId: pet.id, petName: pet.name, medId: m.id,
             name: m.name, dose: m.dose, time, date: dateStr,
-            status: doseStatus(m, dateStr, time) });
+            status: doses.get(dateStr + " " + time) || "" });
         }
       }
     }
@@ -505,14 +515,14 @@
     lines.push("");
     lines.push("ALLERGIES AND CONDITIONS");
     if (!pet.conditions.length) lines.push("- None recorded.");
-    for (const c of pet.conditions)
+    for (const c of pet.conditions.slice(0, 200))
       lines.push("- " + (c.type === "allergy" ? "Allergy" : "Condition") + ": " +
         c.name + " (" + c.severity + ")" + (c.notes ? " — " + c.notes : ""));
     lines.push("");
     lines.push("CURRENT MEDICINES");
     const meds = pet.medicines.filter((m) => m.active);
     if (!meds.length) lines.push("- None recorded.");
-    for (const m of meds)
+    for (const m of meds.slice(0, 200))
       lines.push("- " + m.name + (m.dose ? " " + m.dose : "") + " at " +
         m.times.join(", ") + (m.everyDays > 1 ? ", every " + m.everyDays + " days" : " daily"));
     lines.push("");
@@ -523,6 +533,9 @@
         ", next due " + (v.nextDue || "not recorded"));
     lines.push("");
     lines.push("CONTACTS");
+    if (pet.conditions.length > 200 || meds.length > 200 ||
+        pet.vaccines.length > 200)
+      lines.push("- (Long lists are shortened here; the full records stay in PetForge.)");
     if (pet.vetName || pet.vetPhone)
       lines.push("- Veterinarian: " + [pet.vetName, pet.vetPhone].filter(Boolean).join(" · "));
     if (pet.emergencyContact) lines.push("- Emergency contact: " + pet.emergencyContact);

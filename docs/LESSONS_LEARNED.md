@@ -65,3 +65,10 @@ Recorded during the PetForge 1.0.0 build for reuse in later FORGE apps.
   XML resource names and breaks the Android build; density folders only.
 - Cache-first service workers mix old and new code after an update.
   Network-first for HTML/JS/CSS with cache fallback avoids version skew.
+
+## Contributor credit policy
+
+- Verified bug reporters may opt in to public credit by chosen display name and GitHub profile.
+- Never publish contributor credit without both verification and explicit consent; anonymous and pseudonymous reporting must remain available.
+- Keep private data, secrets, and sensitive security details out of public reports and contributor entries.
+- Credit is recognition only and does not change A.R.J ownership, copyright, licensing, payment, or decision authority.

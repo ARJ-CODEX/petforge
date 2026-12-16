@@ -12,6 +12,10 @@
   const $ = (sel, root) => (root || document).querySelector(sel);
 
   /* ---------- state ---------- */
+  let loadWarning = "";
+  let preservedRaw = ""; // unreadable saved bytes, downloadable for recovery
+  let lastKnownRaw = null; // exact stored bytes this tab last read or wrote
+  let pendingExternalRaw; // newer data from another tab, held while a form is open
   let state = load();
   let route = { view: "today", petId: null, tab: "overview" };
   let searchQuery = "";
@@ -26,21 +30,31 @@
     timers.clear();
   });
 
-  let loadWarning = "";
+  function parseStored(raw) {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+        !Array.isArray(parsed.pets)) throw new Error("bad shape");
+    return C.sanitizeState(parsed);
+  }
   function load() {
     let raw = null;
     try {
       raw = localStorage.getItem(STORE_KEY);
+      lastKnownRaw = raw;
       if (!raw) return C.emptyState();
-      return C.sanitizeState(JSON.parse(raw));
+      return parseStored(raw);
     } catch (e) {
       // Never silently discard unreadable data: preserve the raw copy so a
       // later save cannot destroy the only version of the records.
       if (raw) {
+        preservedRaw = raw;
         try { localStorage.setItem(CORRUPT_KEY, raw); } catch (ignored) {}
         loadWarning = "Saved data could not be read and was preserved " +
-          "unchanged on this device. Export a backup, then re-import a " +
-          "known-good backup if you have one.";
+          "unchanged on this device. Download the preserved copy, then " +
+          "re-import a known-good backup if you have one.";
+      } else {
+        loadWarning = "Saved data could not be accessed on this device. " +
+          "Changes may not be saved; export a backup after adding records.";
       }
       return C.emptyState();
     }
@@ -55,14 +69,72 @@
     span.textContent = message;
     const btn = document.createElement("button");
     btn.type = "button"; btn.className = "ghost-btn";
-    btn.textContent = "Export backup now";
-    btn.addEventListener("click", () =>
-      download("petforge-backup-" + C.todayStr() + ".json", C.exportBackup(state)));
+    if (preservedRaw) {
+      btn.textContent = "Download preserved copy";
+      btn.addEventListener("click", () =>
+        download("petforge-preserved-unreadable-data.json", preservedRaw,
+          "application/json"));
+    } else {
+      btn.textContent = "Export backup now";
+      btn.addEventListener("click", () =>
+        download("petforge-backup-" + C.todayStr() + ".json", C.exportBackup(state)));
+    }
     el.append(span, btn);
   }
+  /* Multi-tab safety: another tab's newer data must never be silently
+     overwritten by this tab's stale copy. The storage event syncs this tab
+     (deferred while a form is open so typed input is not yanked away), and
+     save() re-checks the stored bytes as a backstop. */
+  function applyExternal(raw) {
+    pendingExternalRaw = undefined;
+    if (raw === lastKnownRaw) return true;
+    if (!raw) {
+      state = C.emptyState(); lastKnownRaw = null; route.petId = null;
+    } else {
+      try { state = parseStored(raw); }
+      catch (e) {
+        preservedRaw = raw;
+        try { localStorage.setItem(CORRUPT_KEY, raw); } catch (ignored) {}
+        loadWarning = "Data saved by another tab could not be read and was " +
+          "preserved unchanged. Download the preserved copy before editing.";
+        showStorageAlert(loadWarning);
+        return false;
+      }
+      lastKnownRaw = raw;
+      if (!petById(route.petId))
+        route.petId = state.pets[0] ? state.pets[0].id : null;
+    }
+    scheduleNativeReminders(false);
+    render();
+    toast("PetForge data was updated in another tab and has been reloaded here.");
+    return true;
+  }
+  window.addEventListener("storage", (e) => {
+    if (e.key !== STORE_KEY || e.newValue === lastKnownRaw) return;
+    if (typeof modalStack !== "undefined" && modalStack.length) {
+      pendingExternalRaw = e.newValue;
+      toast("PetForge data changed in another tab. Finish or close this " +
+        "form; the newer data will then be reloaded here.");
+      return;
+    }
+    applyExternal(e.newValue);
+  });
   function save() {
+    const serialized = JSON.stringify(state);
+    let current;
+    try { current = localStorage.getItem(STORE_KEY); }
+    catch (e) { current = lastKnownRaw; }
+    if (current !== lastKnownRaw && current !== serialized) {
+      // Refuse to clobber the other tab; reload its data instead. The
+      // caller's change is not saved and the toast says so plainly.
+      if (applyExternal(current))
+        toast("Not saved: PetForge data changed in another tab, so the " +
+          "newer data was reloaded here. Please repeat your change.");
+      return false;
+    }
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(state));
+      localStorage.setItem(STORE_KEY, serialized);
+      lastKnownRaw = serialized;
       if (!loadWarning) showStorageAlert("");
       scheduleNativeReminders(false);
       return true;
@@ -96,7 +168,14 @@
   function restoreSnapshot(snapshot, message) {
     state = C.sanitizeState(snapshot);
     route.petId = state.pets[0] ? state.pets[0].id : null;
-    save(); toast(message); go("today");
+    const saved = save();
+    go("today");
+    if (saved) toast(message);
+    else toast("Not saved: storage is full. Export a backup now, then " +
+      "use Undo again to retry restoring the previous data.",
+      { actionLabel: "Retry undo",
+        onAction: () => restoreSnapshot(snapshot, message) });
+    return saved;
   }
   function petById(id) { return state.pets.find((p) => p.id === id) || null; }
   function currentPet() {
@@ -128,6 +207,16 @@
   function toastUndo(message, snapshot) {
     toast(message, { actionLabel: "Undo",
       onAction: () => restoreSnapshot(snapshot, "Undone. Previous data restored.") });
+  }
+  /* After a destructive change whose save failed, keep the storage-full
+     warning as the headline and still offer Undo. */
+  function toastUndoOrWarn(saved, message, snapshot) {
+    if (saved) toastUndo(message, snapshot);
+    else toast("Not saved: storage is full, so this change is only in " +
+      "memory. Export a backup now, or undo to restore the previous data.",
+      { actionLabel: "Undo",
+        onAction: () => restoreSnapshot(snapshot,
+          "Undone. Previous data restored.") });
   }
 
   /* ---------- navigation ---------- */
@@ -203,6 +292,11 @@
   }
 
   /* ---------- Today ---------- */
+  function cappedNote(total, shown) {
+    return total > shown
+      ? '<p class="small muted">Showing the first ' + shown + " of " + total +
+        ". Use Search to find a specific record.</p>" : "";
+  }
   function reminderRow(r) {
     return '<div class="row"><div class="grow"><div class="title">' +
       esc(r.petName) + " · " + esc(r.title) + '</div><div class="detail">' +
@@ -237,14 +331,15 @@
       "</div>";
     if (urgent.length) {
       html += '<div class="section-title"><h2>Needs attention</h2></div>' +
-        urgent.map(reminderRow).join("");
+        urgent.slice(0, 50).map(reminderRow).join("") +
+        cappedNote(urgent.length, 50);
     }
     html += '<div class="section-title"><h2>Today\'s medicine doses</h2></div>';
     if (!doses.length) {
       html += '<p class="muted">No medicine doses scheduled today. ' +
         "Add a medicine from a pet's Medicine tab.</p>";
     } else {
-      html += doses.map((d) =>
+      html += doses.slice(0, 100).map((d) =>
         '<div class="row"><div class="grow"><div class="title">' + esc(d.time) +
         " · " + esc(d.petName) + " · " + esc(d.name) + '</div>' +
         '<div class="detail">' + esc(d.dose || "Dose as directed") + "</div></div>" +
@@ -253,7 +348,8 @@
         '" data-time="' + d.time + '" aria-label="Mark ' + esc(d.name) + " for " +
         esc(d.petName) + ' at ' + d.time + '">' +
         (d.status === "given" ? "✓ Given" : d.status === "missed" ? "✕ Missed" :
-          d.status === "skipped" ? "Skipped" : "Mark given") + "</button></div>").join("");
+          d.status === "skipped" ? "Skipped" : "Mark given") + "</button></div>").join("") +
+        cappedNote(doses.length, 100);
     }
     // Feedings today
     const feedRows = [];
@@ -268,7 +364,7 @@
     feedRows.sort((a, b) => a.time.localeCompare(b.time));
     if (feedRows.length) {
       html += '<div class="section-title"><h2>Today\'s feedings</h2></div>' +
-        feedRows.map(({ pet, f, time, fed }) =>
+        feedRows.slice(0, 100).map(({ pet, f, time, fed }) =>
           '<div class="row"><div class="grow"><div class="title">' + esc(time) +
           " · " + esc(pet.name) + " · " + esc(f.food) + '</div><div class="detail">' +
           esc(f.amount || "") + "</div></div>" +
@@ -335,7 +431,12 @@
       kind + '">+ Add</button></div>';
   }
   function weightChart(pet) {
-    const w = C.sortedWeights(pet);
+    const allWeights = C.sortedWeights(pet);
+    // Sample evenly for the drawing only; statistics use every weigh-in.
+    const w = allWeights.length <= 200 ? allWeights
+      : allWeights.filter((_, i) =>
+          i % Math.ceil(allWeights.length / 200) === 0 ||
+          i === allWeights.length - 1);
     if (w.length < 2)
       return '<p class="muted">Add at least two weigh-ins to see the chart.</p>';
     const unit = state.settings.weightUnit;
@@ -416,13 +517,14 @@
           esc(pet.notes) + "</p></div>";
       if (reminders.length)
         html += '<div class="section-title"><h2>Reminders for ' + esc(pet.name) + "</h2></div>" +
-          reminders.map(reminderRow).join("");
+          reminders.slice(0, 50).map(reminderRow).join("") +
+          cappedNote(reminders.length, 50);
       html += "<br>" + disclaimerHtml();
     } else if (tab === "vaccines") {
       html += addRecordBtn("vaccines", "Vaccinations");
       const list = pet.vaccines.slice().sort((a, b) =>
         (a.nextDue || "9999") < (b.nextDue || "9999") ? -1 : 1);
-      html += list.length ? list.map((v) => recordRow(pet, "vaccines", v.name,
+      html += list.length ? list.slice(0, 200).map((v) => recordRow(pet, "vaccines", v.name,
         "Given " + (v.dateGiven || "not recorded") + " · Next due " +
         (v.nextDue || "not recorded") + (v.clinic ? " · " + v.clinic : "") +
         (v.batch ? " · Batch " + v.batch : "") + (v.notes ? " · " + v.notes : ""),
@@ -431,7 +533,7 @@
         : '<p class="muted">No vaccinations recorded yet. Add each vaccine from the vaccination card, with its next due date.</p>';
     } else if (tab === "medicines") {
       html += addRecordBtn("medicines", "Medicines");
-      html += pet.medicines.length ? pet.medicines.map((m) => {
+      html += pet.medicines.length ? pet.medicines.slice(0, 200).map((m) => {
         const now = new Date();
         const adh = C.adherence(m, today, 30,
           String(now.getHours()).padStart(2, "0") + ":" +
@@ -466,12 +568,12 @@
       }
       html += weightChart(pet);
       const list = C.sortedWeights(pet).reverse();
-      html += list.length ? list.map((w) => recordRow(pet, "weights",
+      html += list.length ? list.slice(0, 200).map((w) => recordRow(pet, "weights",
         C.formatWeight(w.kg, unit), w.date + (w.notes ? " · " + w.notes : ""), "", w.id)).join("")
         : '<p class="muted">No weigh-ins yet.</p>';
     } else if (tab === "feedings") {
       html += addRecordBtn("feedings", "Food and feeding");
-      html += pet.feedings.length ? pet.feedings.map((f) => {
+      html += pet.feedings.length ? pet.feedings.slice(0, 200).map((f) => {
         const fedToday = f.log.filter((e) => e.date === today).length;
         return recordRow(pet, "feedings", f.food,
           (f.amount ? f.amount + " · " : "") +
@@ -483,7 +585,7 @@
     } else if (tab === "appointments") {
       html += addRecordBtn("appointments", "Vet appointments");
       const list = pet.appointments.slice().sort((a, b) => a.date < b.date ? 1 : -1);
-      html += list.length ? list.map((a) => recordRow(pet, "appointments", a.title,
+      html += list.length ? list.slice(0, 200).map((a) => recordRow(pet, "appointments", a.title,
         a.date + (a.time ? " at " + a.time : "") + (a.clinic ? " · " + a.clinic : "") +
         (a.reason ? " · " + a.reason : "") + (a.notes ? " · " + a.notes : ""),
         a.status === "scheduled"
@@ -492,14 +594,14 @@
         : '<p class="muted">No appointments yet.</p>';
     } else if (tab === "conditions") {
       html += addRecordBtn("conditions", "Allergies and conditions");
-      html += pet.conditions.length ? pet.conditions.map((c) => recordRow(pet, "conditions",
+      html += pet.conditions.length ? pet.conditions.slice(0, 200).map((c) => recordRow(pet, "conditions",
         c.name, (c.type === "allergy" ? "Allergy" : "Condition") + " · " + c.severity +
         (c.since ? " · since " + c.since : "") + (c.notes ? " · " + c.notes : ""),
         c.type === "allergy" ? '<span class="chip red">Allergy</span>' : "", c.id)).join("")
         : '<p class="muted">Nothing recorded. Allergies recorded here appear in the emergency summary.</p>';
     } else if (tab === "documents") {
       html += addRecordBtn("documents", "Documents and notes");
-      html += pet.documents.length ? pet.documents.map((doc) =>
+      html += pet.documents.length ? pet.documents.slice(0, 200).map((doc) =>
         '<div class="row">' + (doc.photo
           ? '<img src="' + doc.photo + '" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:12px;border:1px solid var(--gold-d)">'
           : '<span aria-hidden="true" style="font-size:30px">🗂️</span>') +
@@ -525,12 +627,15 @@
         html += '<p>' + cats.map(([k, v]) =>
           '<span class="chip">' + esc(k) + ": " + esc(C.formatMoney(v, cur)) + "</span>").join(" ") + "</p>";
       const list = pet.expenses.slice().sort((a, b) => a.date < b.date ? 1 : -1);
-      html += list.length ? list.map((e) => recordRow(pet, "expenses",
+      html += list.length ? list.slice(0, 200).map((e) => recordRow(pet, "expenses",
         C.formatMoney(e.amount, cur) + " · " + e.category,
         e.date + (e.description ? " · " + e.description : "") +
         (e.notes ? " · " + e.notes : ""), "", e.id)).join("")
         : '<p class="muted">No expenses yet.</p>';
     }
+    const tabList = pet[tab];
+    if (Array.isArray(tabList) && tabList.length > 200)
+      html += cappedNote(tabList.length, 200);
     return html;
   }
 
@@ -548,7 +653,8 @@
       const items = reminders.filter((r) => r.state === stateName);
       if (!items.length) return "";
       return '<div class="section-title"><h2>' + label + " (" + items.length + ")</h2></div>" +
-        items.map(reminderRow).join("");
+        items.slice(0, 100).map(reminderRow).join("") +
+        cappedNote(items.length, 100);
     }).join("");
   }
   function viewSearch() {
@@ -730,6 +836,10 @@
       return false;
     }
     modalStack.pop();
+    if (!modalStack.length && pendingExternalRaw !== undefined) {
+      const raw = pendingExternalRaw;
+      later(() => applyExternal(raw), 0);
+    }
     const reduce = window.matchMedia &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduce) top.el.remove();
@@ -986,21 +1096,22 @@
           const created = C.sanitizePet(Object.assign({}, v, { id: C.uid("pet") }));
           if (!created) return "Please enter a name.";
           state.pets.push(created);
-          save(); toast(created.name + " added 🐾");
+          if (save()) toast(created.name + " added 🐾");
           go("pet", created.id, "overview");
         } else {
           const merged = C.sanitizePet(Object.assign({}, pet, v));
           if (!merged) return "Please enter a name.";
           state.pets[state.pets.indexOf(pet)] = merged;
-          save(); toast("Profile saved."); render();
+          const savedProfile = save(); render();
+          if (savedProfile) toast("Profile saved.");
         }
         return "";
       },
       onDelete: isNew ? null : () => {
         const snapshot = snapshotState();
         state.pets = state.pets.filter((p) => p.id !== pet.id);
-        save(); go("pets", null);
-        toastUndo(pet.name + " deleted.", snapshot);
+        const savedDelete = save(); go("pets", null);
+        toastUndoOrWarn(savedDelete, pet.name + " deleted.", snapshot);
       }
     });
   }
@@ -1134,14 +1245,15 @@
         if (!clean) return "Some values are not valid. Please check the form.";
         if (isNew) pet[kind].push(clean);
         else pet[kind][pet[kind].indexOf(record)] = clean;
-        save(); toast("Saved."); render();
+        const savedRecord = save(); render();
+        if (savedRecord) toast("Saved.");
         return "";
       },
       onDelete: isNew ? null : () => {
         const snapshot = snapshotState();
         pet[kind] = pet[kind].filter((r) => r.id !== record.id);
-        save(); render();
-        toastUndo("Record deleted.", snapshot);
+        const savedDelete = save(); render();
+        toastUndoOrWarn(savedDelete, "Record deleted.", snapshot);
       }
     });
   }
@@ -1238,8 +1350,9 @@
         else if (current === "given" && next !== "given")
           med.stock = med.stock + 1;
       }
-      save(); render();
-      toast(next ? med.name + " marked " + next + "." : "Dose cleared.");
+      const savedDose = save(); render();
+      if (savedDose)
+        toast(next ? med.name + " marked " + next + "." : "Dose cleared.");
     }
     else if (action === "feed-toggle" && pet) {
       const feed = pet.feedings.find((f) => f.id === btn.dataset.feed);
@@ -1250,8 +1363,8 @@
         ? feed.log.filter((x) => !(x.date === today && x.time === btn.dataset.time))
         : feed.log.concat([{ date: today, time: btn.dataset.time }]);
       btn.classList.add("success-pop");
-      save(); render();
-      toast(exists ? "Feeding unmarked." : pet.name + " fed 🐾");
+      const savedFeed = save(); render();
+      if (savedFeed) toast(exists ? "Feeding unmarked." : pet.name + " fed 🐾");
     }
     else if (action === "load-sample") {
       const load = () => {
@@ -1259,8 +1372,8 @@
         writeAutoBackup("data before sample pets");
         state = C.sampleState(C.todayStr());
         route.petId = state.pets[0] ? state.pets[0].id : null;
-        save(); go("today");
-        toastUndo("Sample pets loaded.", snapshot);
+        const savedSample = save(); go("today");
+        toastUndoOrWarn(savedSample, "Sample pets loaded.", snapshot);
       };
       if (state.pets.length)
         openConfirm("Load sample pets?",
@@ -1278,11 +1391,20 @@
         "Current data becomes the new automatic backup, so this can be reversed.",
         "Restore backup", () => {
           const snapshot = snapshotState();
+          let previousAutoRaw = null;
+          try { previousAutoRaw = localStorage.getItem(AUTO_BACKUP_KEY); }
+          catch (e) { /* best effort */ }
           writeAutoBackup("data before restoring automatic backup");
           state = backup.state;
           route.petId = state.pets[0] ? state.pets[0].id : null;
-          save(); go("today");
-          toastUndo("Automatic backup restored.", snapshot);
+          const savedRestore = save(); go("today");
+          if (!savedRestore && previousAutoRaw) {
+            // The restore did not reach storage, so put the automatic
+            // backup back instead of leaving it overwritten.
+            try { localStorage.setItem(AUTO_BACKUP_KEY, previousAutoRaw); }
+            catch (e) { /* in-memory Undo below still applies */ }
+          }
+          toastUndoOrWarn(savedRestore, "Automatic backup restored.", snapshot);
         });
     }
     else if (action === "export-backup") {
@@ -1316,7 +1438,8 @@
       state.settings.currency = currency;
       state.settings.reminderSoonDays =
         Number.isFinite(soon) ? Math.min(90, Math.max(1, soon)) : 14;
-      save(); toast("Preferences saved."); render();
+      const savedPrefs = save(); render();
+      if (savedPrefs) toast("Preferences saved.");
     }
     else if (action === "enable-notifications") {
       scheduleNativeReminders(true);
@@ -1344,12 +1467,14 @@
       }
       state.settings.licenseKey = key;
       state.settings.proUnlocked = true;
-      save(); toast("PetForge Pro activated. Thank you."); render();
+      const savedPro = save(); render();
+      if (savedPro) toast("PetForge Pro activated. Thank you.");
     }
     else if (action === "remove-license") {
       state.settings.licenseKey = "";
       state.settings.proUnlocked = false;
-      save(); toast("License removed from this device."); render();
+      const savedLicense = save(); render();
+      if (savedLicense) toast("License removed from this device.");
     }
     else if (action === "clear-data") {
       openConfirm("Delete all data?",
@@ -1358,8 +1483,8 @@
           const snapshot = snapshotState();
           writeAutoBackup("data before delete-all");
           state = C.emptyState(); route.petId = null;
-          save(); go("today");
-          toastUndo("All data deleted.", snapshot);
+          const savedClear = save(); go("today");
+          toastUndoOrWarn(savedClear, "All data deleted.", snapshot);
         });
     }
   });
@@ -1396,11 +1521,20 @@
         "and you can undo right after importing.",
         "Import and replace", () => {
           const snapshot = snapshotState();
-          const backedUp = writeAutoBackup("data before backup import");
+          let backedUp = writeAutoBackup("data before backup import");
           state = result.state;
           route.petId = state.pets[0] ? state.pets[0].id : null;
-          const saved = save(); go("today");
-          if (saved) toastUndo("Backup imported." +
+          let saved = save();
+          if (!saved && backedUp &&
+              localStorage.getItem(STORE_KEY) === lastKnownRaw) {
+            // The automatic copy itself may have pushed storage over
+            // quota; the imported data matters more, so retry without it.
+            try { localStorage.removeItem(AUTO_BACKUP_KEY); } catch (e) {}
+            backedUp = false;
+            saved = save();
+          }
+          go("today");
+          toastUndoOrWarn(saved, "Backup imported." +
             (backedUp ? "" : " Automatic backup could not be stored; undo is still available now."),
             snapshot);
         });

@@ -1,11 +1,16 @@
 /* PetForge offline shell. Copyright (c) A.R.J. All rights reserved. */
 "use strict";
-const CACHE = "petforge-v2";
-const ASSETS = ["./", "index.html", "style.css", "core.js", "guide.js", "app.js",
-  "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
+const CACHE = "petforge-v3";
+const CORE = ["./", "index.html", "style.css", "core.js", "guide.js", "app.js",
+  "manifest.webmanifest"];
+const OPTIONAL = ["icon.svg", "icon-192.png", "icon-512.png",
   "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico"];
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(async (c) => {
+    await c.addAll(CORE);
+    /* A missing optional icon must not abort the whole offline install. */
+    await Promise.allSettled(OPTIONAL.map((u) => c.add(u)));
+  }).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", (event) => {
   event.waitUntil(caches.keys()

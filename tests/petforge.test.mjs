@@ -370,7 +370,7 @@ test("guide parity, SW assets, android icons, no unlimited claim", () => {
   }
   assert.ok(!guideJs.includes("##"), "in-app guide must not contain raw markdown");
   const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
-  assert.match(sw, /petforge-v2/);
+  assert.match(sw, /petforge-v3/);
   for (const asset of ["index.html", "style.css", "core.js", "guide.js", "app.js",
     "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
     "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico"]) {
@@ -389,4 +389,37 @@ test("guide parity, SW assets, android icons, no unlimited claim", () => {
   for (const needle of ["storageAlert", "toastUndo", "AUTO_BACKUP_KEY",
     "restore-auto-backup", "data-remove-photo", "Import backup?"])
     assert.ok(app.includes(needle), "app.js missing " + needle);
+});
+
+test("re-review: SW tolerates missing icons, multi-tab and quota guards present", () => {
+  const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
+  assert.match(sw, /petforge-v3/);
+  assert.match(sw, /Promise\.allSettled\(OPTIONAL/);
+  assert.match(sw, /addAll\(CORE\)/);
+  const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  for (const needle of ["lastKnownRaw", "pendingExternalRaw",
+    'addEventListener("storage"', "parseStored", "preservedRaw",
+    "toastUndoOrWarn", "cappedNote"])
+    assert.ok(app.includes(needle), "app.js missing " + needle);
+  // No success toast may follow an unchecked save().
+  assert.doesNotMatch(app, /save\(\); toast\(/);
+  // loadWarning must be declared before load() runs (corrupt-data crash).
+  assert.ok(app.indexOf("let loadWarning") < app.indexOf("let state = load()"));
+});
+
+test("re-review: adherence and reminders stay exact with a long dose log", () => {
+  const log = [];
+  for (let i = 0; i < 2000; i++)
+    log.push({ date: C.addDays(TODAY, -i), time: "08:00",
+      status: i % 2 ? "missed" : "given" });
+  const state = C.sanitizeState({ pets: [{ name: "A", medicines: [{
+    name: "M", times: ["08:00"], everyDays: 1,
+    startDate: C.addDays(TODAY, -1999), doseLog: log }] }] });
+  const med = state.pets[0].medicines[0];
+  assert.deepEqual(C.adherence(med, TODAY, 30, "23:59"),
+    { scheduled: 30, given: 15, percent: 50 });
+  const missed = C.collectReminders(state, TODAY)
+    .filter((r) => r.kind === "medicine-missed");
+  assert.equal(missed.length, 0); // every recent dose was recorded
+  assert.equal(C.dosesForDay(state, TODAY)[0].status, "given");
 });
