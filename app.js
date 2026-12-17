@@ -403,10 +403,10 @@
         pet.id + '" aria-label="Open ' + esc(pet.name) + '">' +
         petPhotoHtml(pet, pet.photo ? "pet-photo" : "pet-avatar") +
         "<h3>" + esc(pet.name) + "</h3>" +
-        '<p class="muted" style="margin:0">' + esc(pet.species) +
+        '<p class="muted m0">' + esc(pet.species) +
         (pet.breed ? " · " + esc(pet.breed) : "") +
         (pet.birthDate ? " · " + esc(C.ageText(pet.birthDate, today)) : "") + "</p>" +
-        '<p style="margin:10px 0 0">' +
+        '<p class="mt10">' +
         (urgent ? '<span class="chip overdue">' + urgent + " need attention</span> " : "") +
         (ws ? '<span class="chip">' + esc(C.formatWeight(ws.latest.kg, state.settings.weightUnit)) + "</span>" : "") +
         "</p></button>";
@@ -474,21 +474,21 @@
     const today = C.todayStr();
     const unit = state.settings.weightUnit;
     let html = switcherHtml(pet.id);
-    html += '<div class="card" style="display:flex;gap:18px;flex-wrap:wrap;align-items:center">' +
+    html += '<div class="card pet-head">' +
       petPhotoHtml(pet, (pet.photo ? "pet-photo" : "pet-avatar") + " detail-photo") +
-      '<div style="flex:1;min-width:220px"><h2 style="font-size:28px;margin:0">' +
-      esc(pet.name) + '</h2><p class="muted" style="margin:6px 0">' +
+      '<div class="pet-head-main"><h2 class="pet-name">' +
+      esc(pet.name) + '</h2><p class="muted my6">' +
       esc(pet.species) + (pet.breed ? " · " + esc(pet.breed) : "") + " · " + esc(pet.sex) +
       (pet.birthDate ? " · " + esc(C.ageText(pet.birthDate, today)) : "") + "</p>" +
       (pet.conditions.some((c) => c.type === "allergy")
-        ? '<p style="margin:6px 0"><span class="chip red">Allergy: ' +
+        ? '<p class="my6"><span class="chip red">Allergy: ' +
           esc(pet.conditions.filter((c) => c.type === "allergy")
             .map((c) => c.name).join(", ")) + "</span></p>" : "") +
-      '<p style="margin:12px 0 0;display:flex;gap:9px;flex-wrap:wrap">' +
+      '<p class="btn-row mt12">' +
       '<button type="button" class="ghost-btn" data-action="edit-pet" data-pet="' + pet.id + '">Edit profile</button>' +
       '<button type="button" class="ghost-btn" data-action="nav" data-view="emergency">Emergency summary</button>' +
       "</p></div></div>";
-    html += '<div class="tabs" role="tablist" aria-label="' + esc(pet.name) + ' records" style="margin-top:18px">' +
+    html += '<div class="tabs" role="tablist" aria-label="' + esc(pet.name) + ' records">' +
       TABS.map(([id, label]) =>
         '<button type="button" role="tab" class="tab-btn' +
         (route.tab === id ? " active" : "") + '" data-action="tab" data-tab="' + id +
@@ -510,10 +510,10 @@
         ["Emergency contact", pet.emergencyContact || "Not recorded"]
       ];
       html += '<div class="grid">' + facts.map(([k, v]) =>
-        '<div class="stat"><div class="lbl">' + esc(k) + '</div><div style="font-weight:700;margin-top:4px">' +
+        '<div class="stat"><div class="lbl">' + esc(k) + '</div><div class="stat-val">' +
         esc(v) + "</div></div>").join("") + "</div>";
       if (pet.notes)
-        html += '<div class="card" style="margin-top:16px"><h3>Notes</h3><p class="muted" style="white-space:pre-wrap">' +
+        html += '<div class="card mt16"><h3>Notes</h3><p class="muted pre-wrap">' +
           esc(pet.notes) + "</p></div>";
       if (reminders.length)
         html += '<div class="section-title"><h2>Reminders for ' + esc(pet.name) + "</h2></div>" +
@@ -603,8 +603,8 @@
       html += addRecordBtn("documents", "Documents and notes");
       html += pet.documents.length ? pet.documents.slice(0, 200).map((doc) =>
         '<div class="row">' + (doc.photo
-          ? '<img src="' + doc.photo + '" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:12px;border:1px solid var(--gold-d)">'
-          : '<span aria-hidden="true" style="font-size:30px">🗂️</span>') +
+          ? '<img src="' + doc.photo + '" alt="" class="doc-thumb">'
+          : '<span aria-hidden="true" class="doc-icon">🗂️</span>') +
         '<div class="grow"><div class="title">' + esc(doc.title) + '</div><div class="detail">' +
         esc(doc.type) + (doc.date ? " · " + esc(doc.date) : "") +
         (doc.notes ? " · " + esc(doc.notes) : "") + "</div></div>" +
@@ -684,7 +684,7 @@
       "Keep records current so this stays trustworthy.</p>" +
       '<div class="emergency-sheet" id="emergencySheet">' +
       esc(C.emergencySummary(pet, C.todayStr())) + "</div>" +
-      '<p class="no-print" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">' +
+      '<p class="no-print btn-row mt16">' +
       '<button type="button" class="primary-btn" data-action="emergency-copy">Copy summary</button>' +
       '<button type="button" class="ghost-btn" data-action="emergency-download">Download text file</button>' +
       '<button type="button" class="ghost-btn" data-action="emergency-print">Print</button></p>' +
@@ -717,7 +717,7 @@
 
       '<div class="card"><h3>Backup and restore</h3><p class="muted">Export one backup file with ' +
       "all pets, records, and photos. Import validates every record before replacing current data.</p>" +
-      '<p style="display:flex;gap:10px;flex-wrap:wrap">' +
+      '<p class="btn-row">' +
       '<button type="button" class="primary-btn" data-action="export-backup">Export backup</button>' +
       '<button type="button" class="ghost-btn" data-action="import-backup">Import backup</button></p>' +
       '<input type="file" id="importFile" accept="application/json,.json" hidden aria-label="Choose backup file">' +
@@ -727,9 +727,9 @@
       autoBackupHtml() + storageUsageHtml() + "</div>" +
 
       '<div class="card"><h3>PetForge Pro ' + (pro ? '<span class="pro-badge">ACTIVE</span>' : "") + "</h3>" +
-      '<p class="muted">The free version is complete for record keeping: up to 60 pets, vaccines, ' +
-      "medicines, weight, feeding, appointments, health, documents, expenses, reminders, search, " +
-      "backup, and emergency summaries (up to " + C.LIMITS.pets + " pets).</p>" +
+      '<p class="muted">The free version is complete for record keeping: up to ' + C.LIMITS.pets +
+      " pets, vaccines, medicines, weight, feeding, appointments, health, documents, expenses, " +
+      "reminders, search, backup, and emergency summaries.</p>" +
       "<p class=\"muted\">Pro is planned to add multi-device sync, family sharing, vet-ready PDF " +
       "reports, and priority support. When Pro is available through official A.R.J channels, " +
       "activate it here with the license key you receive. This build contains no payment " +
@@ -899,7 +899,7 @@
     if (field.type === "checkbox") {
       return '<div class="check-field"><input type="checkbox" id="' + id +
         '" name="' + field.name + '"' + (value ? " checked" : "") + ">" +
-        '<label for="' + id + '" style="margin:0">' + esc(field.label) + "</label></div>";
+        '<label class="m0" for="' + id + '">' + esc(field.label) + "</label></div>";
     }
     if (field.type === "select") {
       return '<div class="field">' + label + '<select id="' + id + '" name="' + field.name + '">' +
@@ -1570,7 +1570,7 @@
         if (modalStack.length) { closeModal(false); return; }
         if (route.view === "pet") { go("pets"); return; }
         if (route.view !== "today") { go("today"); return; }
-        if (appPlugin.exitApp) appPlugin.exitApp();
+        if (window.__arjRequestExit) window.__arjRequestExit(); else if (appPlugin.exitApp) appPlugin.exitApp();
       });
       appPlugin.addListener("appStateChange", (s) => {
         if (s && s.isActive) { render(); scheduleNativeReminders(false); }
@@ -1595,4 +1595,123 @@
     notifyNow("PetForge reminders",
       urgent.length + " item(s) overdue or due today. Open PetForge to review.");
   }
+
+/* ---- Back law (2026-12-17) by A.R.J ----
+   Internal Back is immediate unless unsaved data or a running operation
+   would be lost. Back on the root screen (Android) and closing the desktop
+   window ask Stay/Exit first. The Android shell calls __arjBack(); the
+   desktop shell calls __arjRequestExit() and closes only if it resolves
+   true. */
+(function () {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  var NAME = "PetForge", RED_DOMINANT = false;
+  var open = false, settle = null, backdropEl = null, lastFocus = null;
+  function settingsDirty() {
+    if (route.view !== "settings") return false;
+    var u = document.getElementById("setUnit"), c = document.getElementById("setCurrency"), s = document.getElementById("setSoon");
+    if (!u || !c || !s) return false;
+    return u.value !== state.settings.weightUnit ||
+      c.value.trim().toUpperCase() !== String(state.settings.currency).toUpperCase() ||
+      String(parseInt(s.value, 10)) !== String(state.settings.reminderSoonDays);
+  }
+  function warning() { try { return (settingsDirty() ? "Your preference changes have not been saved and will be lost if you exit." : null) || null; } catch (e) { return null; } }
+  function flush() { try {  } catch (e) { /* best effort before exit */ } }
+  function closeDialog(result) {
+    if (!open) return;
+    open = false;
+    if (backdropEl) { backdropEl.remove(); backdropEl = null; }
+    if (lastFocus && lastFocus.focus && document.contains(lastFocus)) lastFocus.focus({ preventScroll: true });
+    var s = settle; settle = null;
+    if (s) s(result);
+  }
+  function exitNow() {
+    flush();
+    closeDialog(true);
+    try {
+      if (window.ArjNative && window.ArjNative.exitApp) { window.ArjNative.exitApp(); return; }
+      var cap = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+      if (cap && cap.exitApp) { cap.exitApp(); return; }
+    } catch (e) { /* desktop shell closes via the resolved promise */ }
+  }
+  function showDialog(title, body, stayLabel, exitLabel, onExit) {
+    if (open) return Promise.resolve(false);
+    open = true;
+    lastFocus = document.activeElement;
+    return new Promise(function (resolve) {
+      settle = resolve;
+      var gold = "#f5c542", red = "#e8102e";
+      backdropEl = document.createElement("div");
+      backdropEl.setAttribute("role", "alertdialog");
+      backdropEl.setAttribute("aria-modal", "true");
+      backdropEl.setAttribute("aria-label", title);
+      backdropEl.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:flex;" +
+        "align-items:center;justify-content:center;padding:20px;box-sizing:border-box;" +
+        "background:rgba(0,0,0,.66);backdrop-filter:blur(3px)";
+      var panel = document.createElement("div");
+      panel.style.cssText = "max-width:420px;width:100%;box-sizing:border-box;border-radius:18px;" +
+        "padding:24px;color:#fff;font:inherit;border:1px solid " + gold + ";" +
+        "box-shadow:0 24px 60px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.25);" +
+        "background:" + (RED_DOMINANT
+          ? "linear-gradient(150deg,#5c0a12 0%,#a30d20 34%,#160507 72%,#0b0b0f 100%)"
+          : "linear-gradient(150deg,#26262e 0%,#0b0b0f 55%,#1a0508 100%)");
+      var h = document.createElement("h2");
+      h.textContent = title;
+      h.style.cssText = "margin:0 0 10px;font-size:1.35rem;line-height:1.25;color:" + gold;
+      var p = document.createElement("p");
+      p.textContent = body;
+      p.style.cssText = "margin:0 0 20px;line-height:1.55;font-size:1rem";
+      var row = document.createElement("div");
+      row.style.cssText = "display:flex;gap:12px;flex-wrap:wrap;justify-content:flex-end";
+      function button(label, primary) {
+        var b = document.createElement("button");
+        b.type = "button"; b.textContent = label;
+        b.style.cssText = "min-height:48px;padding:12px 26px;border-radius:999px;cursor:pointer;" +
+          "font:inherit;font-weight:700;font-size:1rem;" +
+          (primary
+            ? "border:1px solid " + gold + ";color:#fff;background:linear-gradient(180deg,#ff3350," + red + " 55%,#8f0a1d);box-shadow:0 8px 22px rgba(232,16,46,.45),inset 0 1px 0 rgba(255,255,255,.5)"
+            : "border:1px solid " + gold + ";color:" + gold + ";background:linear-gradient(180deg,#2c2c34,#0b0b0f);box-shadow:inset 0 1px 0 rgba(255,255,255,.25)");
+        return b;
+      }
+      var stay = button(stayLabel, false), exit = button(exitLabel, true);
+      stay.addEventListener("click", function () { closeDialog(false); });
+      exit.addEventListener("click", function () { onExit(); });
+      backdropEl.addEventListener("mousedown", function (e) { if (e.target === backdropEl) closeDialog(false); });
+      backdropEl.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeDialog(false); }
+        if (e.key === "Tab") {
+          e.preventDefault();
+          (document.activeElement === stay ? exit : stay).focus();
+        }
+      });
+      row.appendChild(stay); row.appendChild(exit);
+      panel.appendChild(h); panel.appendChild(p); panel.appendChild(row);
+      backdropEl.appendChild(panel);
+      document.body.appendChild(backdropEl);
+      stay.focus();
+    });
+  }
+  function showExit() {
+    var w = warning();
+    return showDialog("Exit " + NAME + "?",
+      w ? w + " Exit anyway, or stay?" : "You are on the main screen. Exit " + NAME + ", or stay?",
+      "Stay", "Exit", exitNow);
+  }
+  function showDiscard(onDiscard) {
+    return showDialog("Discard unsaved changes?",
+      "These settings have not been saved. Discard them, or keep editing?",
+      "Keep editing", "Discard changes", function () { closeDialog(true); onDiscard(); });
+  }
+  window.__arjRequestExit = function () { return showExit(); };
+  window.__arjBack = function () {
+    if (open) { closeDialog(false); return true; }
+    if (document.querySelector(".arj-guide-backdrop")) { try { history.back(); } catch (e) {} return true; }
+    if (modalStack.length) { closeModal(false); return true; }
+    if (settingsDirty()) { showDiscard(function () { go("today"); }); return true; }
+    if (route.view === "pet") { go("pets"); return true; }
+    if (route.view !== "today") { go("today"); return true; }
+    showExit();
+    return true;
+  };
+})();
+
 })();
