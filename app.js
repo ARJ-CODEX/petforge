@@ -14,8 +14,12 @@
   /* ---------- state ---------- */
   let loadWarning = "";
   let preservedRaw = ""; // unreadable saved bytes, downloadable for recovery
+  let preservedStored = false; // preservedRaw also safely kept under CORRUPT_KEY
+  let unsavedChanges = false; // in-memory state is newer than stored bytes
   let lastKnownRaw = null; // exact stored bytes this tab last read or wrote
   let pendingExternalRaw; // newer data from another tab, held while a form is open
+  let mutationEpoch = 0; // bumped on every mutation attempt (Undo guard)
+  let lastSaveFailure = null; // "conflict"|"quota"|"toobig"|"preserved"|null
   let state = load();
   let route = { view: "today", petId: null, tab: "overview" };
   let searchQuery = "";
@@ -25,16 +29,57 @@
     const t = setTimeout(() => { timers.delete(t); fn(); }, ms);
     timers.add(t); return t;
   }
-  window.addEventListener("beforeunload", () => {
+  window.addEventListener("beforeunload", (e) => {
     for (const t of timers) clearTimeout(t);
     timers.clear();
+    // Unsaved in-memory changes or a dirty form must not vanish
+    // silently when the tab/window closes.
+    const dirtyForm = typeof modalStack !== "undefined" &&
+      modalStack.some((m) => m.isDirty && m.isDirty());
+    if (unsavedChanges || dirtyForm) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
   });
 
   function parseStored(raw) {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
         !Array.isArray(parsed.pets)) throw new Error("bad shape");
-    return C.sanitizeState(parsed);
+    // Data written by a newer PetForge must not be stripped down by
+    // this build and overwritten on the next save; treat it like
+    // unreadable data so the raw bytes are preserved for recovery.
+    if (Number(parsed.version) > C.VERSION) throw new Error("newer version");
+    const clean = C.sanitizeState(parsed);
+    const droppedPhotos = C.droppedPhotoCount(parsed, clean);
+    if (droppedPhotos > 0) {
+      // Sanitizing dropped old photo(s) (over today's size cap or an
+      // unsupported format). Preserve the exact stored bytes first so
+      // the next routine save cannot silently destroy the only copy;
+      // save() stays blocked until that copy is stored separately,
+      // downloaded, or explicitly discarded.
+      preserveRaw(raw);
+      loadWarning = droppedPhotos + " saved photo(s) could not be kept " +
+        "(too large or unsupported) and were preserved unchanged on " +
+        "this device. Download the preserved copy to keep them.";
+    }
+    return clean;
+  }
+  /* Keep unreadable bytes under CORRUPT_KEY without destroying an
+     earlier, different preserved copy. Returns true only when this
+     exact raw copy is safely stored separately, so a later save may
+     replace STORE_KEY without destroying the only version. */
+  function preserveRaw(raw) {
+    preservedRaw = raw;
+    preservedStored = false;
+    try {
+      const existing = localStorage.getItem(CORRUPT_KEY);
+      if (existing === raw) { preservedStored = true; return true; }
+      if (existing) return false; // never overwrite an older preserved copy
+      localStorage.setItem(CORRUPT_KEY, raw);
+      preservedStored = localStorage.getItem(CORRUPT_KEY) === raw;
+    } catch (ignored) { preservedStored = false; }
+    return preservedStored;
   }
   function load() {
     let raw = null;
@@ -47,8 +92,7 @@
       // Never silently discard unreadable data: preserve the raw copy so a
       // later save cannot destroy the only version of the records.
       if (raw) {
-        preservedRaw = raw;
-        try { localStorage.setItem(CORRUPT_KEY, raw); } catch (ignored) {}
+        preserveRaw(raw);
         loadWarning = "Saved data could not be read and was preserved " +
           "unchanged on this device. Download the preserved copy, then " +
           "re-import a known-good backup if you have one.";
@@ -59,7 +103,7 @@
       return C.emptyState();
     }
   }
-  function showStorageAlert(message) {
+  function showStorageAlert(message, extraAction) {
     const el = $("#storageAlert");
     if (!el) return;
     if (!message) { el.hidden = true; el.textContent = ""; return; }
@@ -73,39 +117,119 @@
       btn.textContent = "Download preserved copy";
       btn.addEventListener("click", () =>
         download("petforge-preserved-unreadable-data.json", preservedRaw,
-          "application/json"));
+          "application/json", "Preserved copy saved.", () => {
+            // Only a confirmed completion may clear the preserved copy;
+            // a started download or a cancelled share must not.
+            preservedRaw = ""; preservedStored = false; loadWarning = "";
+            showStorageAlert("");
+          }));
+      el.append(span, btn);
+      if (!preservedStored) {
+        // Escape hatch when the preserved copy could not be stored
+        // separately: discarding it is an explicit user decision,
+        // never a side effect of an ordinary save.
+        const discard = document.createElement("button");
+        discard.type = "button"; discard.className = "ghost-btn";
+        discard.textContent = "Discard preserved copy";
+        discard.addEventListener("click", () =>
+          openConfirm("Discard preserved copy?",
+            "The unreadable saved data could not be kept separately on " +
+            "this device. Discarding it lets PetForge save new data, " +
+            "but the unreadable copy will be gone. Download it first " +
+            "if you may need it.",
+            "Discard it", () => {
+              preservedRaw = ""; preservedStored = false; loadWarning = "";
+              showStorageAlert("");
+              toast("Preserved copy discarded. New changes can be saved now.");
+            }));
+        el.appendChild(discard);
+      }
     } else {
       btn.textContent = "Export backup now";
-      btn.addEventListener("click", () =>
-        download("petforge-backup-" + C.todayStr() + ".json", C.exportBackup(state)));
+      btn.addEventListener("click", () => exportBackupFile());
+      el.append(span, btn);
     }
-    el.append(span, btn);
+    if (extraAction) {
+      const extra = document.createElement("button");
+      extra.type = "button"; extra.className = "ghost-btn";
+      extra.textContent = extraAction.label;
+      extra.addEventListener("click", extraAction.onClick);
+      el.appendChild(extra);
+    }
+  }
+  /* Export with an honest size check: a backup over the import limit
+     could never be restored, so say so instead of claiming success. */
+  function exportBackupFile() {
+    const text = C.exportBackup(state);
+    const tooLarge = C.byteLength(text) > C.LIMITS.importBytes;
+    download("petforge-backup-" + C.todayStr() + ".json", text,
+      "application/json", tooLarge
+        ? "Backup file created, but it is too large to re-import. " +
+          "Remove large photos or old records, then export again."
+        : "Backup exported.");
+  }
+  /* Growth guard: refuse additions that would push the backup past
+     the import limit, before the data becomes impossible to restore. */
+  function exportBudgetError(extraBytes) {
+    // Reuse the exact stored bytes when nothing is unsaved instead of
+    // re-serializing the whole photo state for every form save, and
+    // avoid encoding it just to measure it (see exceedsByteLimit).
+    const base = (!unsavedChanges && lastKnownRaw)
+      ? lastKnownRaw : JSON.stringify(state);
+    const over = C.exceedsByteLimit(base,
+      C.LIMITS.importBytes - (extraBytes || 0) - 1024); // wrapper margin
+    return over
+      ? "PetForge data is at the backup size limit, so this was not " +
+        "added. Export a backup, then remove large photos or old records."
+      : "";
   }
   /* Multi-tab safety: another tab's newer data must never be silently
      overwritten by this tab's stale copy. The storage event syncs this tab
      (deferred while a form is open so typed input is not yanked away), and
      save() re-checks the stored bytes as a backstop. */
-  function applyExternal(raw) {
+  function applyExternal(raw, force) {
+    if (raw === lastKnownRaw) { pendingExternalRaw = undefined; return true; }
+    if (unsavedChanges && !force) {
+      // Reloading now would silently discard this tab's unsaved
+      // (storage-full) changes. Hold the newer data and let the user
+      // export first or explicitly discard the unsaved changes.
+      pendingExternalRaw = raw;
+      showStorageAlert("PetForge data changed in another tab, but this " +
+        "tab has changes that could not be saved yet. Export a backup " +
+        "of this tab first, or discard the unsaved changes and reload.",
+        { label: "Discard unsaved and reload", onClick: () => {
+            const held = pendingExternalRaw;
+            unsavedChanges = false;
+            applyExternal(held, true);
+          } });
+      toast("Not reloaded: this tab has unsaved changes that would be lost.");
+      return false;
+    }
     pendingExternalRaw = undefined;
-    if (raw === lastKnownRaw) return true;
     if (!raw) {
       state = C.emptyState(); lastKnownRaw = null; route.petId = null;
     } else {
       try { state = parseStored(raw); }
       catch (e) {
-        preservedRaw = raw;
-        try { localStorage.setItem(CORRUPT_KEY, raw); } catch (ignored) {}
+        preserveRaw(raw);
         loadWarning = "Data saved by another tab could not be read and was " +
           "preserved unchanged. Download the preserved copy before editing.";
         showStorageAlert(loadWarning);
+        // Adopt the unreadable bytes as the known baseline; save()
+        // still refuses to overwrite them unless the preserved copy
+        // is safely stored separately or explicitly discarded.
+        lastKnownRaw = raw;
         return false;
       }
       lastKnownRaw = raw;
       if (!petById(route.petId))
         route.petId = state.pets[0] ? state.pets[0].id : null;
     }
+    unsavedChanges = false;
+    mutationEpoch++;
     scheduleNativeReminders(false);
     render();
+    if (loadWarning) showStorageAlert(loadWarning);
     toast("PetForge data was updated in another tab and has been reloaded here.");
     return true;
   }
@@ -120,6 +244,8 @@
     applyExternal(e.newValue);
   });
   function save() {
+    mutationEpoch++;
+    lastSaveFailure = null;
     const serialized = JSON.stringify(state);
     let current;
     try { current = localStorage.getItem(STORE_KEY); }
@@ -127,18 +253,51 @@
     if (current !== lastKnownRaw && current !== serialized) {
       // Refuse to clobber the other tab; reload its data instead. The
       // caller's change is not saved and the toast says so plainly.
-      if (applyExternal(current))
+      lastSaveFailure = "conflict";
+      // Only pre-existing unsaved changes block the reload; this
+      // call's own change is refused either way and said plainly.
+      if (applyExternal(current)) {
         toast("Not saved: PetForge data changed in another tab, so the " +
           "newer data was reloaded here. Please repeat your change.");
+      } else unsavedChanges = true;
+      return false;
+    }
+    if (preservedRaw && !preservedStored && current === preservedRaw) {
+      // The unreadable bytes are the only copy and could not be kept
+      // separately; an ordinary save must not destroy them silently.
+      // Retry preserving first (space may have been freed since).
+      if (!preserveRaw(preservedRaw)) {
+        lastSaveFailure = "preserved";
+        unsavedChanges = true;
+        showStorageAlert(loadWarning ||
+          "Saved data could not be read. Download the preserved copy, " +
+          "or discard it explicitly, before saving new data.");
+        toast("Not saved: download or discard the preserved copy first.");
+        return false;
+      }
+    }
+    if (C.exceedsByteLimit(serialized, C.LIMITS.importBytes - 1024)) {
+      // Backstop for growth paths without their own budget check
+      // (dose/feeding logs): never persist a state whose backup
+      // could not be re-imported.
+      lastSaveFailure = "toobig";
+      unsavedChanges = true;
+      showStorageAlert("PetForge data is at the backup size limit, so " +
+        "the latest change is NOT saved yet. Export a backup now, " +
+        "then remove large photos or old records.");
+      toast("Not saved: data is at the backup size limit. Export a backup now.");
       return false;
     }
     try {
       localStorage.setItem(STORE_KEY, serialized);
       lastKnownRaw = serialized;
+      unsavedChanges = false;
       if (!loadWarning) showStorageAlert("");
       scheduleNativeReminders(false);
       return true;
     } catch (e) {
+      lastSaveFailure = "quota";
+      unsavedChanges = true;
       // Persistent banner: a success toast must never hide a failed save.
       showStorageAlert("Storage is full, so the latest change is NOT saved " +
         "yet. Export a backup now, then remove large photos or old records.");
@@ -152,7 +311,10 @@
       const raw = localStorage.getItem(AUTO_BACKUP_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
-      if (!parsed || !parsed.state) return null;
+      // A damaged automatic backup must read as "none", never as an
+      // empty state whose restore would wipe current data.
+      if (!parsed || !parsed.state || !Array.isArray(parsed.state.pets) ||
+          Number(parsed.state.version) > C.VERSION) return null;
       return { savedAt: String(parsed.savedAt || ""),
         label: String(parsed.label || "previous data"),
         state: C.sanitizeState(parsed.state) };
@@ -160,6 +322,10 @@
   }
   function writeAutoBackup(label) {
     try {
+      // A stale tab must not overwrite the automatic backup another
+      // tab just made; the destructive save that follows will be
+      // refused as a conflict anyway.
+      if (localStorage.getItem(STORE_KEY) !== lastKnownRaw) return false;
       localStorage.setItem(AUTO_BACKUP_KEY, JSON.stringify(
         { savedAt: new Date().toISOString(), label, state }));
       return true;
@@ -171,11 +337,29 @@
     const saved = save();
     go("today");
     if (saved) toast(message);
-    else toast("Not saved: storage is full. Export a backup now, then " +
-      "use Undo again to retry restoring the previous data.",
+    else if (lastSaveFailure === "conflict")
+      toast("Not saved: PetForge data changed in another tab, so the " +
+        "newer data was kept. Please repeat your change.");
+    else toast("Not saved: " + (lastSaveFailure === "toobig"
+        ? "data is at the backup size limit."
+        : lastSaveFailure === "preserved"
+          ? "download or discard the preserved copy first."
+          : "storage is full.") +
+      " Export a backup now, then use Undo again to retry restoring " +
+      "the previous data.",
       { actionLabel: "Retry undo",
         onAction: () => restoreSnapshot(snapshot, message) });
     return saved;
+  }
+  /* Replacing record data (import, sample, delete-all, auto-restore)
+     must not silently drop a Pro license already on this device;
+     backups deliberately do not carry the key (see core export). */
+  function keepDeviceLicense(nextState) {
+    if (!nextState.settings.licenseKey && state.settings.licenseKey) {
+      nextState.settings.licenseKey = state.settings.licenseKey;
+      nextState.settings.proUnlocked = state.settings.proUnlocked;
+    }
+    return nextState;
   }
   function petById(id) { return state.pets.find((p) => p.id === id) || null; }
   function currentPet() {
@@ -205,18 +389,49 @@
       options && options.onAction ? 12000 : 3400);
   }
   function toastUndo(message, snapshot) {
+    // Remember the epoch when Undo was offered: if the user makes another
+    // change first, Undo must not silently discard that newer change.
+    const offeredAt = mutationEpoch;
     toast(message, { actionLabel: "Undo",
-      onAction: () => restoreSnapshot(snapshot, "Undone. Previous data restored.") });
+      onAction: () => {
+        if (mutationEpoch !== offeredAt)
+          openConfirm("Undo and discard newer changes?",
+            "You made another change after this one. Undoing now restores " +
+            "the earlier data and discards that newer change too.",
+            "Undo anyway",
+            () => restoreSnapshot(snapshot, "Undone. Previous data restored."));
+        else restoreSnapshot(snapshot, "Undone. Previous data restored.");
+      } });
   }
   /* After a destructive change whose save failed, keep the storage-full
      warning as the headline and still offer Undo. */
   function toastUndoOrWarn(saved, message, snapshot) {
-    if (saved) toastUndo(message, snapshot);
-    else toast("Not saved: storage is full, so this change is only in " +
-      "memory. Export a backup now, or undo to restore the previous data.",
+    if (saved) { toastUndo(message, snapshot); return; }
+    if (lastSaveFailure === "conflict") {
+      // The newer data from the other tab was kept; offering Undo here
+      // would revert that newer data, so do not offer it.
+      toast("Not saved: PetForge data changed in another tab, so the " +
+        "newer data was kept. Please repeat your change.");
+      return;
+    }
+    const offeredAt = mutationEpoch;
+    toast("Not saved: " + (lastSaveFailure === "toobig"
+        ? "data is at the backup size limit"
+        : lastSaveFailure === "preserved"
+          ? "the preserved copy must be downloaded or discarded first"
+          : "storage is full") +
+      ", so this change is only in memory. Export a backup now, or " +
+      "undo to restore the previous data.",
       { actionLabel: "Undo",
-        onAction: () => restoreSnapshot(snapshot,
-          "Undone. Previous data restored.") });
+        onAction: () => {
+          if (mutationEpoch !== offeredAt)
+            openConfirm("Undo and discard newer changes?",
+              "You made another change after this one. Undoing now " +
+              "restores the earlier data and discards that newer change too.",
+              "Undo anyway",
+              () => restoreSnapshot(snapshot, "Undone. Previous data restored."));
+          else restoreSnapshot(snapshot, "Undone. Previous data restored.");
+        } });
   }
 
   /* ---------- navigation ---------- */
@@ -260,7 +475,7 @@
   }
   function petPhotoHtml(pet, cls) {
     if (pet.photo)
-      return '<img class="' + cls + '" src="' + pet.photo + '" alt="Photo of ' +
+      return '<img loading="lazy" decoding="async" class="' + cls + '" src="' + pet.photo + '" alt="Photo of ' +
         esc(pet.name) + '">';
     return '<span class="' + cls + '" role="img" aria-label="' + esc(pet.species) +
       '">' + speciesEmoji(pet.species) + "</span>";
@@ -272,7 +487,7 @@
         '<button type="button" class="switch-btn' +
         (pet.id === activeId ? " active" : "") +
         '" data-action="switch-pet" data-pet="' + pet.id + '">' +
-        (pet.photo ? '<img src="' + pet.photo + '" alt="">'
+        (pet.photo ? '<img loading="lazy" decoding="async" src="' + pet.photo + '" alt="">'
           : '<span class="mini" aria-hidden="true">' + speciesEmoji(pet.species) + "</span>") +
         esc(pet.name) + "</button>").join("") + "</div>";
   }
@@ -603,7 +818,7 @@
       html += addRecordBtn("documents", "Documents and notes");
       html += pet.documents.length ? pet.documents.slice(0, 200).map((doc) =>
         '<div class="row">' + (doc.photo
-          ? '<img src="' + doc.photo + '" alt="" class="doc-thumb">'
+          ? '<img loading="lazy" decoding="async" src="' + doc.photo + '" alt="" class="doc-thumb">'
           : '<span aria-hidden="true" class="doc-icon">🗂️</span>') +
         '<div class="grow"><div class="title">' + esc(doc.title) + '</div><div class="detail">' +
         esc(doc.type) + (doc.date ? " · " + esc(doc.date) : "") +
@@ -659,7 +874,7 @@
   }
   function viewSearch() {
     let html = '<div class="search-box"><input id="searchInput" type="search" ' +
-      'placeholder="Search pets, vaccines, medicines, documents…" aria-label="Search all records" value="' +
+      'placeholder="Search pets, vaccines, medicines, documents…" maxlength="120" aria-label="Search all records" value="' +
       esc(searchQuery) + '"></div>';
     if (!searchQuery.trim())
       return html + '<p class="muted">Search across every pet and record: names, breeds, ' +
@@ -667,7 +882,10 @@
     const hits = C.searchAll(state, searchQuery);
     if (!hits.length)
       return html + '<p class="muted">No matches for "' + esc(searchQuery) + '".</p>';
-    return html + hits.map((h) =>
+    return html + (hits.length > 200
+      ? '<p class="small muted">Showing the first 200 matches. ' +
+        "Type more to narrow the search.</p>" : "") +
+      hits.slice(0, 200).map((h) =>
       '<div class="row"><div class="grow"><div class="title">' + esc(h.petName) +
       " · " + esc(h.title) + '</div><div class="detail">' + esc(h.detail) + "</div></div>" +
       '<button type="button" class="ghost-btn" data-action="open-pet" data-pet="' + h.petId +
@@ -826,6 +1044,17 @@
 
   /* ---------- modal forms ---------- */
   let modalStack = [];
+  /* While any dialog is open the page behind it must not scroll or take
+     focus/clicks; restore both when the last dialog closes. */
+  function syncModalChrome() {
+    const openNow = modalStack.length > 0;
+    document.body.style.overflow = openNow ? "hidden" : "";
+    const app = $("#app");
+    if (app) {
+      if (openNow) app.setAttribute("inert", "");
+      else app.removeAttribute("inert");
+    }
+  }
   function closeModal(force) {
     const top = modalStack[modalStack.length - 1];
     if (!top) return true;
@@ -836,6 +1065,7 @@
       return false;
     }
     modalStack.pop();
+    syncModalChrome();
     if (!modalStack.length && pendingExternalRaw !== undefined) {
       const raw = pendingExternalRaw;
       later(() => applyExternal(raw), 0);
@@ -859,6 +1089,7 @@
     const entry = { el: backdrop, isDirty: options && options.isDirty,
       returnFocus: document.activeElement };
     modalStack.push(entry);
+    syncModalChrome();
     backdrop.addEventListener("mousedown", (e) => {
       if (e.target === backdrop) closeModal(false);
     });
@@ -928,13 +1159,15 @@
       (field.placeholder ? ' placeholder="' + esc(field.placeholder) + '"' : "") +
       (field.step ? ' step="' + field.step + '"' : "") +
       (field.min !== undefined ? ' min="' + field.min + '"' : "") +
-      ' maxlength="500"></div>';
+      ' maxlength="' + (field.maxlength || 500) + '"></div>';
   }
 
   function openForm(config) {
     // config: {title, fields, values, saveLabel, onSave, onDelete}
     let dirty = false;
     let photoValue = config.values.photo || "";
+    let photoPending = false; // a chosen photo is still being reduced
+    let photoGeneration = 0; // stale reductions must not overwrite newer picks
     const rows = [];
     for (let i = 0; i < config.fields.length; i++) {
       const f = config.fields[i];
@@ -963,11 +1196,16 @@
     const deleteBtn = el.querySelector("[data-delete]");
     if (deleteBtn) deleteBtn.addEventListener("click", () => {
       openConfirm("Delete this record?", "You can undo right after deleting.",
-        "Delete", () => { closeModal(true); config.onDelete(); });
+        "Delete", () => {
+          // Close the confirm and the edit form beneath it: leaving the
+          // form open would let Save write to the deleted record/pet.
+          closeModal(true); closeModal(true); config.onDelete();
+        });
     });
     const photoInput = form.querySelector('input[type="file"]');
     const removePhotoBtn = form.querySelector("[data-remove-photo]");
     if (removePhotoBtn) removePhotoBtn.addEventListener("click", () => {
+      photoGeneration++; photoPending = false;
       photoValue = ""; dirty = true;
       const preview = form.querySelector("[data-photo-preview]");
       if (preview) preview.remove();
@@ -978,7 +1216,11 @@
       photoInput.addEventListener("change", () => {
         const file = photoInput.files && photoInput.files[0];
         if (!file) return;
+        const generation = ++photoGeneration;
+        photoPending = true; dirty = true;
         downscalePhoto(file, config.photoMaxDim || 640, (dataUrl, error) => {
+          if (generation !== photoGeneration) return; // superseded pick
+          photoPending = false;
           if (error) { showError(error); return; }
           photoValue = dataUrl; dirty = true;
           let preview = form.querySelector("[data-photo-preview]");
@@ -1000,6 +1242,12 @@
     }
     form.addEventListener("submit", (e) => {
       e.preventDefault();
+      if (photoPending) {
+        // Saving now would silently keep the old/no photo while the
+        // chosen one is still being reduced.
+        showError("Photo is still being prepared. Wait a moment, then save again.");
+        return;
+      }
       const values = {};
       for (const f of config.fields) {
         if (f.type === "photo") { values[f.name] = photoValue; continue; }
@@ -1019,18 +1267,28 @@
       closeModal(true);
     });
   }
+  // At most two photo decodes at once: rapid re-picks (including ones
+  // already superseded) must not each hold a full-size bitmap in memory
+  // at the same time.
+  const photoDecodeGate = C.createConcurrencyLimiter(2);
   function downscalePhoto(file, maxDim, done) {
     if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
       done("", "Choose a JPG, PNG, WebP, or GIF image."); return;
     }
     if (file.size > 20000000) { done("", "That image is too large."); return; }
+    photoDecodeGate((release) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
       URL.revokeObjectURL(url);
+      if (!C.photoDimensionsOk(img.width, img.height)) {
+        release();
+        done("", "That image's dimensions are too large."); return;
+      }
       // Shrink until the stored photo stays within a bounded budget, so a
       // few photos cannot silently exhaust on-device storage.
       let max = maxDim || 640, dataUrl = "";
+      try {
       for (let attempt = 0; attempt < 6; attempt++) {
         const scale = Math.min(1, max / Math.max(img.width, img.height));
         const canvas = document.createElement("canvas");
@@ -1044,13 +1302,21 @@
         if (dataUrl.length <= 420000) break;
         max = Math.round(max * 0.72);
       }
+      } catch (e) {
+        release(); done("", "That image could not be read."); return;
+      }
+      release();
       if (dataUrl.length > C.LIMITS.photoBytes) {
         done("", "That photo is still too large after reduction."); return;
       }
       done(dataUrl, "");
     };
-    img.onerror = () => { URL.revokeObjectURL(url); done("", "That image could not be read."); };
+    img.onerror = () => {
+      URL.revokeObjectURL(url); release();
+      done("", "That image could not be read.");
+    };
     img.src = url;
+    });
   }
   function parseTimes(text) {
     return String(text || "").split(/[,\s]+/).filter(Boolean);
@@ -1069,19 +1335,19 @@
       saveLabel: isNew ? "Add pet" : "Save profile",
       values,
       fields: [
-        { name: "name", label: "Name", required: true, placeholder: "e.g. Milo" },
+        { name: "name", label: "Name", required: true, maxlength: 80, placeholder: "e.g. Milo" },
         { name: "photo", label: "Photo", type: "photo" },
         { name: "species", label: "Species", type: "select", options: C.SPECIES, half: true },
-        { name: "breed", label: "Breed", half: true },
+        { name: "breed", label: "Breed", maxlength: 120, half: true },
         { name: "sex", label: "Sex", type: "select", options: ["Female", "Male", "Unknown"], half: true },
-        { name: "color", label: "Color / markings", half: true },
+        { name: "color", label: "Color / markings", maxlength: 60, half: true },
         { name: "birthDate", label: "Birth date", type: "date", half: true },
         { name: "adoptionDate", label: "Adoption date", type: "date", half: true },
-        { name: "microchip", label: "Microchip number", half: true },
+        { name: "microchip", label: "Microchip number", maxlength: 40, half: true },
         { name: "neutered", label: "Neutered / spayed", type: "checkbox", half: true },
-        { name: "vetName", label: "Veterinarian / clinic", half: true },
-        { name: "vetPhone", label: "Vet phone", type: "tel", half: true },
-        { name: "emergencyContact", label: "Emergency contact" },
+        { name: "vetName", label: "Veterinarian / clinic", maxlength: 120, half: true },
+        { name: "vetPhone", label: "Vet phone", type: "tel", maxlength: 40, half: true },
+        { name: "emergencyContact", label: "Emergency contact", maxlength: 200 },
         { name: "notes", label: "Notes", type: "textarea" }
       ],
       onSave: (v) => {
@@ -1095,15 +1361,39 @@
               " pets on this device. Export a backup before removing one.";
           const created = C.sanitizePet(Object.assign({}, v, { id: C.uid("pet") }));
           if (!created) return "Please enter a name.";
+          const budgetError = exportBudgetError(
+            C.byteLength(JSON.stringify(created)));
+          if (budgetError) return budgetError;
           state.pets.push(created);
-          if (save()) toast(created.name + " added 🐾");
-          go("pet", created.id, "overview");
+          const savedNew = save();
+          if (savedNew) { toast(created.name + " added 🐾"); go("pet", created.id, "overview"); }
+          else if (lastSaveFailure === "conflict")
+            // Keep the form open so the typed values are not lost;
+            // saving again adds the pet to the reloaded data.
+            return "Data changed in another tab and was reloaded here. " +
+              "Your entries are still in this form; save again to add " +
+              "the pet to the newer data.";
+          else go("pet", created.id, "overview");
         } else {
-          const merged = C.sanitizePet(Object.assign({}, pet, v));
+          // Re-resolve against current state: another tab may have
+          // reloaded data while this form was open, leaving `pet`
+          // pointing at a stale object no longer in state.
+          const livePet = petById(pet.id);
+          if (!livePet)
+            return "This pet no longer exists, so nothing was saved.";
+          const merged = C.sanitizePet(Object.assign({}, livePet, v));
           if (!merged) return "Please enter a name.";
-          state.pets[state.pets.indexOf(pet)] = merged;
+          const budgetError = exportBudgetError(
+            C.byteLength(JSON.stringify(merged)) -
+            C.byteLength(JSON.stringify(livePet)));
+          if (budgetError) return budgetError;
+          state.pets[state.pets.indexOf(livePet)] = merged;
           const savedProfile = save(); render();
           if (savedProfile) toast("Profile saved.");
+          else if (lastSaveFailure === "conflict")
+            return "Data changed in another tab and was reloaded here. " +
+              "Your entries are still in this form; save again to " +
+              "apply them to the newer data.";
         }
         return "";
       },
@@ -1121,16 +1411,16 @@
     const unit = state.settings.weightUnit;
     return {
       vaccines: { label: "vaccination", fields: [
-        { name: "name", label: "Vaccine name", required: true, placeholder: "e.g. Rabies" },
+        { name: "name", label: "Vaccine name", required: true, maxlength: 120, placeholder: "e.g. Rabies" },
         { name: "dateGiven", label: "Date given", type: "date", half: true },
         { name: "nextDue", label: "Next due date", type: "date", half: true },
-        { name: "clinic", label: "Clinic", half: true },
-        { name: "batch", label: "Batch number", half: true },
+        { name: "clinic", label: "Clinic", maxlength: 120, half: true },
+        { name: "batch", label: "Batch number", maxlength: 60, half: true },
         { name: "notes", label: "Notes", type: "textarea" } ] },
       medicines: { label: "medicine", fields: [
-        { name: "name", label: "Medicine name", required: true },
-        { name: "dose", label: "Dose", placeholder: "e.g. 1 tablet, 2.5 ml", half: true },
-        { name: "times", label: "Times (comma separated)", placeholder: "08:00, 20:00", half: true },
+        { name: "name", label: "Medicine name", required: true, maxlength: 120 },
+        { name: "dose", label: "Dose", maxlength: 60, placeholder: "e.g. 1 tablet, 2.5 ml", half: true },
+        { name: "times", label: "Times (comma separated)", maxlength: 80, placeholder: "08:00, 20:00", half: true },
         { name: "everyDays", label: "Repeat every (days)", type: "number", min: 1, step: 1, half: true },
         { name: "stock", label: "Doses remaining in stock", type: "number", min: 0, step: 1, half: true },
         { name: "startDate", label: "Start date", type: "date", half: true },
@@ -1143,29 +1433,29 @@
           min: 0, step: "any", required: true, half: true },
         { name: "notes", label: "Notes", type: "textarea" } ] },
       feedings: { label: "feeding plan", fields: [
-        { name: "food", label: "Food", required: true, placeholder: "e.g. Dry food, lamb recipe" },
-        { name: "amount", label: "Amount per meal", placeholder: "e.g. 180 g", half: true },
-        { name: "times", label: "Meal times (comma separated)", placeholder: "07:30, 18:30", half: true },
+        { name: "food", label: "Food", required: true, maxlength: 120, placeholder: "e.g. Dry food, lamb recipe" },
+        { name: "amount", label: "Amount per meal", maxlength: 60, placeholder: "e.g. 180 g", half: true },
+        { name: "times", label: "Meal times (comma separated)", maxlength: 80, placeholder: "07:30, 18:30", half: true },
         { name: "notes", label: "Notes", type: "textarea" } ] },
       appointments: { label: "appointment", fields: [
-        { name: "title", label: "Title", required: true, placeholder: "e.g. Annual health check" },
+        { name: "title", label: "Title", required: true, maxlength: 120, placeholder: "e.g. Annual health check" },
         { name: "date", label: "Date", type: "date", required: true, half: true },
         { name: "time", label: "Time", type: "time", half: true },
-        { name: "clinic", label: "Clinic", half: true },
+        { name: "clinic", label: "Clinic", maxlength: 120, half: true },
         { name: "status", label: "Status", type: "select",
           options: ["scheduled", "done", "cancelled"], half: true },
-        { name: "reason", label: "Reason" },
+        { name: "reason", label: "Reason", maxlength: 300 },
         { name: "notes", label: "Notes", type: "textarea" } ] },
       conditions: { label: "allergy / condition", fields: [
-        { name: "name", label: "Name", required: true, placeholder: "e.g. Chicken protein" },
+        { name: "name", label: "Name", required: true, maxlength: 120, placeholder: "e.g. Chicken protein" },
         { name: "type", label: "Type", type: "select", options: ["allergy", "condition"], half: true },
         { name: "severity", label: "Severity", type: "select",
           options: ["mild", "moderate", "severe"], half: true },
         { name: "since", label: "Known since", type: "date" },
         { name: "notes", label: "Notes", type: "textarea" } ] },
       documents: { label: "document", fields: [
-        { name: "title", label: "Title", required: true },
-        { name: "type", label: "Type", placeholder: "Certificate, Insurance, Lab result…", half: true },
+        { name: "title", label: "Title", required: true, maxlength: 120 },
+        { name: "type", label: "Type", maxlength: 60, placeholder: "Certificate, Insurance, Lab result…", half: true },
         { name: "date", label: "Date", type: "date", half: true },
         { name: "photo", label: "Photo of document (optional)", type: "photo" },
         { name: "notes", label: "Notes", type: "textarea" } ] },
@@ -1174,7 +1464,7 @@
         { name: "amount", label: "Amount (" + state.settings.currency + ")",
           type: "number", min: 0, step: "any", required: true, half: true },
         { name: "category", label: "Category", type: "select", options: C.EXPENSE_CATEGORIES },
-        { name: "description", label: "Description" },
+        { name: "description", label: "Description", maxlength: 300 },
         { name: "notes", label: "Notes", type: "textarea" } ] }
     };
   }
@@ -1222,6 +1512,10 @@
             return "Enter at least one dose time such as 08:00.";
           if (data.times.some((t) => !C.isTimeStr(t)))
             return "Times must look like 08:00, 20:00.";
+          if (data.times.length > 8)
+            return "Enter at most 8 times per day.";
+          if (new Set(data.times).size !== data.times.length)
+            return "Each time may be entered only once.";
         }
         if (kind === "weights") {
           const value = parseFloat(v.weightValue);
@@ -1239,19 +1533,42 @@
             return "Enter an amount between zero and 100,000,000.";
         }
         if (isNew) data.id = C.uid(kind.slice(0, 4));
-        const probe = C.sanitizePet(Object.assign({}, pet,
+        // Re-resolve the pet against current state: another tab may
+        // have reloaded data while this form was open, and writing to
+        // the stale pet object would lose the record silently.
+        const livePet = petById(pet.id);
+        if (!livePet)
+          return "This pet no longer exists, so nothing was saved.";
+        if (isNew && livePet[kind].length >= C.LIMITS.recordsPerPet)
+          return "This pet already has the maximum " + C.LIMITS.recordsPerPet +
+            " records of this type. Export a backup before removing old ones.";
+        const probe = C.sanitizePet(Object.assign({}, livePet,
           { [kind]: [data] }));
         const clean = probe && probe[kind][0];
         if (!clean) return "Some values are not valid. Please check the form.";
-        if (isNew) pet[kind].push(clean);
-        else pet[kind][pet[kind].indexOf(record)] = clean;
+        const liveRecord = isNew ? null
+          : livePet[kind].find((r) => r.id === record.id);
+        if (!isNew && !liveRecord)
+          return "This record no longer exists, so nothing was saved.";
+        const budgetError = exportBudgetError(
+          C.byteLength(JSON.stringify(clean)) -
+          (liveRecord ? C.byteLength(JSON.stringify(liveRecord)) : 0));
+        if (budgetError) return budgetError;
+        if (isNew) livePet[kind].push(clean);
+        else livePet[kind][livePet[kind].indexOf(liveRecord)] = clean;
         const savedRecord = save(); render();
         if (savedRecord) toast("Saved.");
+        else if (lastSaveFailure === "conflict")
+          return "Data changed in another tab and was reloaded here. " +
+            "Your entries are still in this form; save again to " +
+            "apply them to the newer data.";
         return "";
       },
       onDelete: isNew ? null : () => {
         const snapshot = snapshotState();
-        pet[kind] = pet[kind].filter((r) => r.id !== record.id);
+        const livePet = petById(pet.id);
+        if (livePet)
+          livePet[kind] = livePet[kind].filter((r) => r.id !== record.id);
         const savedDelete = save(); render();
         toastUndoOrWarn(savedDelete, "Record deleted.", snapshot);
       }
@@ -1259,13 +1576,139 @@
   }
 
   /* ---------- downloads / backup ---------- */
-  function download(filename, text, type) {
-    const blob = new Blob([text], { type: type || "application/json" });
+  /* Android WebView has no blob-download handling, so a blob a[download]
+     export there silently saves nothing. Route by platform instead:
+     native save bridge (system save dialog, result via __petforgeSaved),
+     Capacitor Filesystem + Share with files:[uri], and only then the
+     browser/desktop blob download. The success message is shown only
+     after the file is really written or shared; cancel and failure say
+     so plainly. In a native shell without a save bridge the export is
+     refused honestly instead of pretending it worked. */
+  let exportBusy = false;
+  let lastSharedTemp = ""; // completed share kept until the next export
+  let pendingExportMessage = "";
+  let pendingExportDone = null;
+  let staleExportCallbacks = 0; // timed-out exports whose callback may still arrive
+  window.__petforgeSaved = function (ok) {
+    if (staleExportCallbacks > 0) {
+      // A late callback for an export that already timed out must not
+      // be mistaken for the result of a newer export.
+      staleExportCallbacks--;
+      if (!exportBusy)
+        toast(ok ? "The earlier export finished saving."
+          : "The earlier export was not saved (cancelled or write failed).");
+      return;
+    }
+    if (!exportBusy) return; // stray callback: never claim a save
+    exportBusy = false;
+    const done = pendingExportDone;
+    pendingExportDone = null;
+    if (ok) {
+      toast(pendingExportMessage || "File saved.");
+      if (done) done();
+    } else toast("File was not saved (cancelled or write failed).");
+    pendingExportMessage = "";
+  };
+  function download(filename, text, type, successMessage, onComplete) {
+    const mime = type || "application/json";
+    const done = successMessage || "File saved.";
+    if (exportBusy) { toast("Finish the current export first."); return; }
+    const bridge = (window.PetForgeNative && window.PetForgeNative.saveText)
+      ? window.PetForgeNative
+      : (window.ArjoNativeSave && window.ArjoNativeSave.saveText)
+        ? window.ArjoNativeSave : null;
+    if (bridge) {
+      exportBusy = true;
+      pendingExportMessage = done;
+      pendingExportDone = onComplete || null;
+      try {
+        bridge.saveText(filename, mime, text);
+        // Safety net: never stay busy forever if a shell drops the
+        // callback, but say the result is unknown instead of
+        // silently clearing it, and swallow its late callback.
+        later(() => {
+          if (!exportBusy) return;
+          exportBusy = false;
+          pendingExportMessage = "";
+          pendingExportDone = null;
+          staleExportCallbacks++;
+          toast("Export result unknown: PetForge did not hear back. " +
+            "Check whether the file was saved before exporting again.");
+        }, 300000);
+        toast("Choose where to save " + filename);
+      } catch (e) {
+        exportBusy = false; pendingExportMessage = "";
+        pendingExportDone = null;
+        toast("Export failed. Please try again.");
+      }
+      return;
+    }
+    const cap = window.Capacitor;
+    const plugins = cap && cap.Plugins;
+    const isNative = !!(cap && cap.isNativePlatform && cap.isNativePlatform());
+    if (isNative && plugins && plugins.Filesystem && plugins.Share) {
+      exportBusy = true;
+      const fs = plugins.Filesystem, share = plugins.Share;
+      let shareCompleted = false;
+      if (lastSharedTemp && lastSharedTemp !== filename) {
+        fs.deleteFile({ path: lastSharedTemp, directory: "CACHE" })
+          .catch(() => {});
+        lastSharedTemp = "";
+      }
+      fs.writeFile({ path: filename, data: text, directory: "CACHE",
+          encoding: "utf8" })
+        .then((written) => share.share({ title: filename,
+          files: [written.uri] }))
+        .then((result) => {
+          if (result && result.completed === false) {
+            toast("Share cancelled. No file was saved; the temporary " +
+              "copy is being removed.");
+            return;
+          }
+          // A completed share means the receiving app took the file;
+          // PetForge cannot verify where it finally stored it, so do
+          // not claim more than that.
+          shareCompleted = true;
+          lastSharedTemp = filename;
+          toast(done === "Backup exported."
+            ? "Backup shared. Keep the shared file somewhere safe."
+            : done.replace(" saved.", " shared."));
+          if (onComplete) onComplete();
+        })
+        .catch((e) => {
+          const msg = String((e && e.message) || e || "");
+          toast(/cancel/i.test(msg)
+            ? "Share cancelled. No file was saved; the temporary " +
+              "copy is being removed."
+            : "Export failed. Please try again.");
+        })
+        .finally(() => {
+          exportBusy = false;
+          // Cancel/failure: remove the temporary copy. A completed
+          // share keeps it until the next export, because the
+          // receiving app may read the file after the share sheet
+          // closes; deleting it here could break that read.
+          if (!shareCompleted)
+            fs.deleteFile({ path: filename, directory: "CACHE" })
+              .catch(() => {});
+        });
+      return;
+    }
+    if (isNative || window.ArjNative) {
+      // Native shell without a save path: a blob download would vanish.
+      toast("Export is unavailable in this build, so no file was saved.");
+      return;
+    }
+    const blob = new Blob([text], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url; a.download = filename;
     document.body.appendChild(a); a.click(); a.remove();
-    later(() => URL.revokeObjectURL(url), 4000);
+    later(() => URL.revokeObjectURL(url), 60000);
+    // A blob download gives no completion signal and the user may
+    // cancel the save dialog, so never claim the file was saved.
+    toast("Download started for " + filename +
+      ". If you cancel the save dialog, no file is saved.");
   }
 
   /* ---------- notifications (local only) ---------- */
@@ -1314,13 +1757,30 @@
     return false;
   }
 
+  function settingsFormDirty() {
+    if (route.view !== "settings") return false;
+    const u = $("#setUnit"), c = $("#setCurrency"), soon = $("#setSoon");
+    if (!u || !c || !soon) return false;
+    return u.value !== state.settings.weightUnit ||
+      c.value.trim().toUpperCase() !== String(state.settings.currency).toUpperCase() ||
+      String(parseInt(soon.value, 10)) !== String(state.settings.reminderSoonDays);
+  }
+
   /* ---------- actions ---------- */
   document.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-action]");
     if (!btn) return;
     const action = btn.dataset.action;
     const pet = btn.dataset.pet ? petById(btn.dataset.pet) : currentPet();
-    if (action === "nav") go(btn.dataset.view);
+    if (action === "nav") {
+      if (route.view === "settings" && btn.dataset.view !== "settings" &&
+          settingsFormDirty())
+        openConfirm("Discard unsaved changes?",
+          "Your preference changes have not been saved. Discard them, " +
+          "or keep editing?", "Discard changes",
+          () => go(btn.dataset.view));
+      else go(btn.dataset.view);
+    }
     else if (action === "open-pet" && pet) go("pet", pet.id, "overview");
     else if (action === "switch-pet" && pet) {
       route.petId = pet.id; render();
@@ -1361,7 +1821,8 @@
       const exists = feed.log.some((x) => x.date === today && x.time === btn.dataset.time);
       feed.log = exists
         ? feed.log.filter((x) => !(x.date === today && x.time === btn.dataset.time))
-        : feed.log.concat([{ date: today, time: btn.dataset.time }]);
+        : feed.log.concat([{ date: today, time: btn.dataset.time }])
+            .slice(-C.LIMITS.doseLogPerMed);
       btn.classList.add("success-pop");
       const savedFeed = save(); render();
       if (savedFeed) toast(exists ? "Feeding unmarked." : pet.name + " fed 🐾");
@@ -1369,11 +1830,13 @@
     else if (action === "load-sample") {
       const load = () => {
         const snapshot = snapshotState();
-        writeAutoBackup("data before sample pets");
-        state = C.sampleState(C.todayStr());
+        const backedUp = writeAutoBackup("data before sample pets");
+        state = keepDeviceLicense(C.sampleState(C.todayStr()));
         route.petId = state.pets[0] ? state.pets[0].id : null;
         const savedSample = save(); go("today");
-        toastUndoOrWarn(savedSample, "Sample pets loaded.", snapshot);
+        toastUndoOrWarn(savedSample, "Sample pets loaded." +
+          (backedUp ? "" : " Automatic backup could not be stored; " +
+            "undo is still available now."), snapshot);
       };
       if (state.pets.length)
         openConfirm("Load sample pets?",
@@ -1394,8 +1857,9 @@
           let previousAutoRaw = null;
           try { previousAutoRaw = localStorage.getItem(AUTO_BACKUP_KEY); }
           catch (e) { /* best effort */ }
-          writeAutoBackup("data before restoring automatic backup");
-          state = backup.state;
+          const backedUp = writeAutoBackup(
+            "data before restoring automatic backup");
+          state = keepDeviceLicense(backup.state);
           route.petId = state.pets[0] ? state.pets[0].id : null;
           const savedRestore = save(); go("today");
           if (!savedRestore && previousAutoRaw) {
@@ -1404,12 +1868,14 @@
             try { localStorage.setItem(AUTO_BACKUP_KEY, previousAutoRaw); }
             catch (e) { /* in-memory Undo below still applies */ }
           }
-          toastUndoOrWarn(savedRestore, "Automatic backup restored.", snapshot);
+          toastUndoOrWarn(savedRestore, "Automatic backup restored." +
+            (backedUp ? "" : " Current data could not be kept as the " +
+              "new automatic backup; undo is still available now."),
+            snapshot);
         });
     }
     else if (action === "export-backup") {
-      download("petforge-backup-" + C.todayStr() + ".json", C.exportBackup(state));
-      toast("Backup exported.");
+      exportBackupFile();
     }
     else if (action === "import-backup") {
       const input = $("#importFile");
@@ -1424,9 +1890,11 @@
       } else toast("Copy is unavailable here; use Download instead.");
     }
     else if (action === "emergency-download" && pet) {
-      download("petforge-emergency-" + pet.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".txt",
-        C.emergencySummary(pet, C.todayStr()), "text/plain");
-      toast("Emergency summary downloaded.");
+      const slug = pet.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "pet";
+      download("petforge-emergency-" + slug + ".txt",
+        C.emergencySummary(pet, C.todayStr()), "text/plain",
+        "Emergency summary saved.");
     }
     else if (action === "emergency-print") window.print();
     else if (action === "save-settings") {
@@ -1442,12 +1910,26 @@
       if (savedPrefs) toast("Preferences saved.");
     }
     else if (action === "enable-notifications") {
-      scheduleNativeReminders(true);
       const status = $("#notifStatus");
-      if (window.petforgeDesktop) {
+      const capPlugin = window.Capacitor && window.Capacitor.Plugins &&
+        window.Capacitor.Plugins.LocalNotifications;
+      if (capPlugin && capPlugin.requestPermissions) {
+        capPlugin.requestPermissions().then((perm) => {
+          if (perm && perm.display === "granted") {
+            if (status) status.textContent =
+              "Notifications are on. Reminders stay on this device.";
+            scheduleNativeReminders(false);
+          } else if (status) status.textContent =
+            "Notifications were not allowed. In-app reminders still work.";
+        }).catch(() => {
+          if (status) status.textContent =
+            "Notifications could not be enabled. In-app reminders still work.";
+        });
+      } else if (window.petforgeDesktop) {
         notifyNow("PetForge", "Notifications are on. Reminders stay on this device.");
         if (status) status.textContent = "Desktop notifications are on.";
       } else if ("Notification" in window) {
+        scheduleNativeReminders(true);
         Notification.requestPermission().then((perm) => {
           if (status) status.textContent = perm === "granted"
             ? "Notifications are on. Reminders stay on this device."
@@ -1481,10 +1963,12 @@
         "Every pet and record on this device will be permanently deleted.",
         "Delete everything", () => {
           const snapshot = snapshotState();
-          writeAutoBackup("data before delete-all");
-          state = C.emptyState(); route.petId = null;
+          const backedUp = writeAutoBackup("data before delete-all");
+          state = keepDeviceLicense(C.emptyState()); route.petId = null;
           const savedClear = save(); go("today");
-          toastUndoOrWarn(savedClear, "All data deleted.", snapshot);
+          toastUndoOrWarn(savedClear, "All data deleted." +
+            (backedUp ? "" : " Automatic backup could not be stored; " +
+              "undo is still available now."), snapshot);
         });
     }
   });
@@ -1513,6 +1997,12 @@
           " invalid pet(s) will be skipped." : "") +
         (result.droppedRecords ? "\n" + result.droppedRecords +
           " invalid record(s) will be skipped." : "") +
+        (result.droppedPhotos ? "\n" + result.droppedPhotos +
+          " invalid or oversized photo(s) will be skipped." : "") +
+        (result.droppedLogEntries ? "\n" + result.droppedLogEntries +
+          " dose/feeding log entr" +
+          (result.droppedLogEntries === 1 ? "y" : "ies") +
+          " will be skipped (invalid, duplicate, or over the limit)." : "") +
         (incoming.photoBytes > 3500000
           ? "\nWarning: this backup has many photos and may exceed " +
             "on-device storage; PetForge will warn if it cannot save."
@@ -1522,11 +2012,15 @@
         "Import and replace", () => {
           const snapshot = snapshotState();
           let backedUp = writeAutoBackup("data before backup import");
-          state = result.state;
+          state = keepDeviceLicense(result.state);
           route.petId = state.pets[0] ? state.pets[0].id : null;
           let saved = save();
-          if (!saved && backedUp &&
+          if (!saved && backedUp && lastSaveFailure === "quota" &&
               localStorage.getItem(STORE_KEY) === lastKnownRaw) {
+            // Quota only: on a multi-tab conflict lastKnownRaw already
+            // points at the other tab's newer bytes, and retrying here
+            // would overwrite them; on other failures deleting the
+            // automatic backup would only lose the safety copy.
             // The automatic copy itself may have pushed storage over
             // quota; the imported data matters more, so retry without it.
             try { localStorage.removeItem(AUTO_BACKUP_KEY); } catch (e) {}
@@ -1541,7 +2035,12 @@
     }).catch(() => toast("That file could not be read."));
   });
   $("#backBtn").addEventListener("click", () => {
-    if (route.view === "pet") go("pets");
+    if (route.view === "settings" && settingsFormDirty())
+      openConfirm("Discard unsaved changes?",
+        "Your preference changes have not been saved. Discard them, " +
+        "or keep editing?", "Discard changes",
+        () => go("today"));
+    else if (route.view === "pet") go("pets");
     else go("today");
   });
   $("#addBtn").addEventListener("click", () => openPetForm(null));
@@ -1614,7 +2113,7 @@
       c.value.trim().toUpperCase() !== String(state.settings.currency).toUpperCase() ||
       String(parseInt(s.value, 10)) !== String(state.settings.reminderSoonDays);
   }
-  function warning() { try { return (settingsDirty() ? "Your preference changes have not been saved and will be lost if you exit." : null) || null; } catch (e) { return null; } }
+  function warning() { try { return (unsavedChanges ? "Some changes could not be saved yet and will be lost if you exit. Export a backup first." : null) || (modalStack.some((m) => m.isDirty && m.isDirty()) ? "You have unsaved changes in an open form and they will be lost if you exit." : null) || (preservedRaw && !preservedStored ? "The preserved copy of unreadable data has not been downloaded yet and will be lost if you exit." : null) || (settingsDirty() ? "Your preference changes have not been saved and will be lost if you exit." : null) || null; } catch (e) { return null; } }
   function flush() { try {  } catch (e) { /* best effort before exit */ } }
   function closeDialog(result) {
     if (!open) return;

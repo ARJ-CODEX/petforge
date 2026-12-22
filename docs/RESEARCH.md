@@ -47,7 +47,7 @@ owner was given and reminds before the next due date.
 
 - Capacitor: keep core, CLI, Android platform, and plugin versions aligned
   (this project pins the 7.x line); HTTPS Android scheme, no cleartext,
-  minimal plugins (app lifecycle, local notifications), handle the Android
+  minimal plugins (app lifecycle, local notifications, filesystem and share for user-started exports), handle the Android
   back button and pause/resume, and schedule reminders on-device.
   https://capgo.app/blog/capacitor-electron-desktop-app/
 - Electron: `contextIsolation: true`, `nodeIntegration: false`,

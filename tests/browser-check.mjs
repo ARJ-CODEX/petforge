@@ -9,8 +9,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const CHROME = process.env.CHROME || path.join(process.env.HOME,
-  ".cache/ms-playwright/chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell");
+const CHROME = process.env.CHROME || [
+  path.join(process.env.HOME,
+    ".cache/ms-playwright/chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell"),
+  "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"
+].find((p) => fs.existsSync(p));
 const MIME = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript",
   ".json": "application/json", ".webmanifest": "application/manifest+json",
   ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon" };
@@ -312,6 +315,274 @@ check("bottom paw-trail nav visible",
 check("service worker file and manifest reachable",
   await evalJs(`Promise.all([fetch('sw.js'),fetch('manifest.webmanifest'),
     fetch('icon-maskable-512.png')]).then(rs=>rs.every(r=>r.ok))`));
+
+
+// ---- Pre-dump hardening (2026-12-22): export bridge, delete-form,
+// Undo interim guard, corrupt-tab recovery, modal chrome, dirty nav ----
+await send("Emulation.setDeviceMetricsOverride",
+  { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+await evalJs(`localStorage.setItem('petforge-v1',
+  JSON.stringify(window.PetForgeCore.sampleState())); location.reload();`);
+await wait(1000);
+const toastText = () => evalJs(`document.querySelector('#toast').innerText`);
+await click('[data-action="nav"][data-view="settings"]'); await wait(400);
+
+// Native save bridge: no success before the shell reports completion
+await evalJs(`window.__saved = null;
+  window.PetForgeNative = { saveText: (n, m, t) => { window.__saved = [n, m, t]; } };`);
+await click('[data-action="export-backup"]'); await wait(350);
+check("bridge export asks where to save, no early success toast",
+  (await toastText()).includes("Choose where to save") &&
+  !(await toastText()).includes("Backup exported."));
+check("bridge received a real backup payload",
+  await evalJs(`window.__saved && window.__saved[0].endsWith('.json') &&
+    JSON.parse(window.__saved[2]).kind === 'petforge-backup'`));
+await evalJs(`window.__petforgeSaved(true)`); await wait(250);
+check("bridge success toast only after completion",
+  (await toastText()).includes("Backup exported."));
+await click('[data-action="export-backup"]'); await wait(300);
+await evalJs(`window.__petforgeSaved(false)`); await wait(250);
+check("bridge cancel reported honestly",
+  (await toastText()).includes("not saved"));
+await evalJs(`window.PetForgeNative = { saveText: () => { throw new Error('x'); } };`);
+await click('[data-action="export-backup"]'); await wait(300);
+check("bridge failure reported, export not stuck busy",
+  (await toastText()).includes("Export failed"));
+await evalJs(`delete window.PetForgeNative;`);
+
+// Capacitor Filesystem + Share with files:[uri], temp copy cleaned up
+await evalJs(`window.__share = null; window.__del = null;
+  window.Capacitor = { isNativePlatform: () => true, Plugins: {
+    Filesystem: {
+      writeFile: async (o) => { window.__write = o;
+        return { uri: 'file:///cache/' + o.path }; },
+      deleteFile: async (o) => { window.__del = o; } },
+    Share: { share: async (o) => { window.__share = o;
+      return { completed: true }; } } } };`);
+await click('[data-action="export-backup"]'); await wait(500);
+check("capacitor export shares files:[uri], never a file:// url",
+  await evalJs(`window.__share && Array.isArray(window.__share.files) &&
+    window.__share.files[0].startsWith('file:///cache/') &&
+    !('url' in window.__share) && window.__write.encoding === 'utf8'`));
+check("capacitor export shared toast, temp kept for the receiving app",
+  (await toastText()).includes("Backup shared.") &&
+  await evalJs(`!window.__del`));
+await evalJs(`window.__del = null;
+  window.Capacitor.Plugins.Share.share =
+    async () => { throw new Error('Share canceled'); };`);
+await click('[data-action="export-backup"]'); await wait(500);
+check("capacitor share cancel is honest and still cleans up",
+  (await toastText()).includes("Share cancelled. No file was saved") &&
+  await evalJs(`!!window.__del`));
+await evalJs(`window.Capacitor = { isNativePlatform: () => true, Plugins: {} };`);
+await click('[data-action="export-backup"]'); await wait(350);
+check("native shell without save path refuses, no false success",
+  (await toastText()).includes("no file was saved"));
+await evalJs(`delete window.Capacitor;`);
+
+// Blob download only claims it started; a stray bridge callback
+// cannot claim a save that never happened (round-1 Qwen findings)
+await click('[data-action="export-backup"]'); await wait(400);
+check("blob export claims only download started, not saved",
+  (await toastText()).includes("Download started") &&
+  !(await toastText()).includes("Backup exported."));
+await evalJs(`window.__petforgeSaved(true)`); await wait(300);
+check("stray save callback does not claim success",
+  !(await toastText()).includes("File saved."));
+
+// Deleting from the edit form closes the form too
+await click('[data-action="nav"][data-view="pets"]'); await wait(350);
+await click('.pet-card'); await wait(350);
+await click('[data-action="tab"][data-tab="vaccines"]'); await wait(350);
+const vacBefore = await evalJs(
+  `document.querySelectorAll('[data-action="edit-record"]').length`);
+await click('[data-action="edit-record"]'); await wait(400);
+await evalJs(`document.querySelector('[data-delete]').click()`); await wait(400);
+await evalJs(`document.querySelector('[data-confirm]').click()`); await wait(500);
+check("delete from form closes confirm and form, Undo offered",
+  await evalJs(`document.querySelectorAll('.modal').length === 0 &&
+    !!document.querySelector('.toast-action')`));
+// Interim change, then Undo must ask instead of discarding it silently
+await evalJs(`window.__undoBtn = document.querySelector('.toast-action');`);
+await click('[data-action="nav"][data-view="today"]'); await wait(350);
+await click('[data-action="dose-cycle"]'); await wait(400);
+// The dose toast replaces the Undo toast; invoke the captured Undo
+// handler to prove the epoch guard itself refuses a silent revert.
+await evalJs(`window.__undoBtn.click()`); await wait(450);
+check("undo after an interim change asks first",
+  await evalJs(`document.body.innerText.includes('discard newer changes')`));
+await evalJs(`(()=>{const b=[...document.querySelectorAll('.modal button')]
+  .find(x=>x.innerText==='Cancel'); b && b.click();})()`);
+await wait(400);
+check("cancelling that undo keeps both changes",
+  await evalJs(`(()=>{const st=JSON.parse(localStorage.getItem('petforge-v1'));
+    const milo=st.pets.find(p=>p.name==='Milo');
+    return milo.vaccines.length === ${vacBefore} - 1;})()`));
+
+// Valid data from another tab reloads here
+await evalJs(`(()=>{const st=JSON.parse(localStorage.getItem('petforge-v1'));
+  st.pets[0].name='MiloTwo';
+  window.dispatchEvent(new StorageEvent('storage',
+    { key: 'petforge-v1', newValue: JSON.stringify(st) }));})()`);
+await wait(450);
+check("valid other-tab data reloads here",
+  await evalJs(`document.body.innerText.includes('MiloTwo')`));
+
+// Corrupt data from another tab: preserved, and later saves still work
+await evalJs(`window.dispatchEvent(new StorageEvent('storage',
+  { key: 'petforge-v1', newValue: '{corrupt-bytes' }));`);
+await wait(400);
+check("corrupt other-tab data preserved with alert",
+  await evalJs(`!document.querySelector('#storageAlert').hidden &&
+    localStorage.getItem('petforge-v1-unreadable-backup') === '{corrupt-bytes'`));
+await click('[data-action="dose-cycle"]'); await wait(450);
+check("save after corrupt adoption succeeds (not blocked forever)",
+  await evalJs(`(()=>{try{const st=JSON.parse(localStorage.getItem('petforge-v1'));
+    return Array.isArray(st.pets) && st.pets.length > 0;}catch(e){return false;}})()`));
+
+// Corrupt bytes that cannot be preserved separately must not be
+// destroyed by an ordinary save (round-1 Qwen findings)
+await evalJs(`localStorage.setItem('petforge-v1-unreadable-backup',
+  '{older-preserved');
+  localStorage.setItem('petforge-v1', '{newer-corrupt');
+  window.dispatchEvent(new StorageEvent('storage',
+    { key: 'petforge-v1', newValue: '{newer-corrupt' }));`);
+await wait(400);
+await click('[data-action="dose-cycle"]'); await wait(450);
+check("save refuses to destroy unpreserved corrupt bytes",
+  await evalJs(`localStorage.getItem('petforge-v1') === '{newer-corrupt' &&
+    document.querySelector('#toast').innerText.includes('Not saved') &&
+    document.body.innerText.includes('Discard preserved copy')`));
+await evalJs(`(()=>{const b=[...document.querySelectorAll('#storageAlert button')]
+  .find(x=>x.innerText==='Discard preserved copy'); b && b.click();})()`);
+await wait(400);
+await evalJs(`document.querySelector('[data-confirm]').click()`);
+await wait(450);
+check("explicit discard lets saving resume",
+  (await toastText()).includes("Preserved copy discarded"));
+await evalJs(`localStorage.setItem('petforge-v1',
+  JSON.stringify(window.PetForgeCore.sampleState())); location.reload();`);
+await wait(1000);
+
+// Unsaved (quota-failed) changes are not silently discarded by an
+// other-tab reload; the user chooses explicitly
+await evalJs(`window.__origSetItem2 = Storage.prototype.setItem;
+  Storage.prototype.setItem = function(k, v){
+    if (k === 'petforge-v1')
+      throw new DOMException('full','QuotaExceededError');
+    return window.__origSetItem2.call(this, k, v); };`);
+await click('[data-action="dose-cycle"]'); await wait(400);
+await evalJs(`Storage.prototype.setItem = window.__origSetItem2;
+  (()=>{const st=window.PetForgeCore.sampleState();
+    st.pets[0].name='OtherTabPet';
+    localStorage.setItem('petforge-v1', JSON.stringify(st));
+    window.dispatchEvent(new StorageEvent('storage',
+      { key: 'petforge-v1', newValue: JSON.stringify(st) }));})()`);
+await wait(500);
+check("other-tab reload held while unsaved changes exist",
+  await evalJs(`!document.body.innerText.includes('OtherTabPet') &&
+    document.body.innerText.includes('Discard unsaved and reload')`));
+await evalJs(`(()=>{const b=[...document.querySelectorAll('#storageAlert button')]
+  .find(x=>x.innerText==='Discard unsaved and reload'); b && b.click();})()`);
+await wait(500);
+check("explicit discard reloads the other-tab data",
+  await evalJs(`document.body.innerText.includes('OtherTabPet')`));
+await evalJs(`localStorage.setItem('petforge-v1',
+  JSON.stringify(window.PetForgeCore.sampleState())); location.reload();`);
+await wait(1000);
+
+// Modal locks scroll and inerts the background, then restores both
+await click("#addBtn"); await wait(450);
+check("long dialog scrolls internally to its end",
+  await evalJs(`(()=>{const m=document.querySelector('.modal');
+    m.scrollTop = m.scrollHeight;
+    return m.scrollHeight > m.clientHeight && m.scrollTop > 0;})()`));
+check("open dialog inerts background and locks scroll",
+  await evalJs(`document.querySelector('#app').hasAttribute('inert') &&
+    document.body.style.overflow === 'hidden'`));
+await evalJs(`document.dispatchEvent(
+  new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+await wait(500);
+check("closing dialog restores background and scroll",
+  await evalJs(`!document.querySelector('#app').hasAttribute('inert') &&
+    document.body.style.overflow === '' &&
+    document.querySelectorAll('.modal').length === 0`));
+
+// Leaving Settings with unsaved preferences asks first
+await click('[data-action="nav"][data-view="settings"]'); await wait(400);
+await evalJs(`document.querySelector('#setCurrency').value = 'EUR';`);
+await click('[data-action="nav"][data-view="today"]'); await wait(450);
+check("dirty settings nav asks before discarding",
+  await evalJs(`document.body.innerText.includes('Discard unsaved changes?') &&
+    document.querySelector('#viewTitle').innerText === 'Settings'`));
+await evalJs(`document.querySelector('[data-confirm]').click()`); await wait(500);
+check("discard confirms leaving settings",
+  await evalJs(`document.querySelector('#viewTitle').innerText === 'Today'`));
+
+// Backdrop click closes a clean dialog; root Back asks Stay/Exit
+await click("#addBtn"); await wait(450);
+await evalJs(`document.querySelector('.modal-backdrop')
+  .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
+await wait(500);
+check("backdrop click closes a clean dialog",
+  await evalJs(`document.querySelectorAll('.modal').length === 0`));
+await evalJs(`window.__arjBack()`); await wait(450);
+check("root Back asks Stay or Exit",
+  await evalJs(`document.body.innerText.includes('Exit PetForge?') &&
+    document.body.innerText.includes('Stay')`));
+await evalJs(`(()=>{const b=[...document.querySelectorAll('button')]
+  .find(x=>x.innerText==='Stay'); b && b.click();})()`);
+await wait(400);
+check("Stay keeps the app open",
+  await evalJs(`!document.body.innerText.includes('Exit PetForge?')`));
+
+// Round-2 audit: Back button asks before discarding dirty preferences
+await click('[data-action="nav"][data-view="settings"]'); await wait(400);
+await evalJs(`document.querySelector('#setCurrency').value = 'EUR';`);
+await click("#backBtn"); await wait(450);
+check("dirty settings Back button asks before discarding",
+  await evalJs(`document.body.innerText.includes('Discard unsaved changes?') &&
+    document.querySelector('#viewTitle').innerText === 'Settings'`));
+await evalJs(`(()=>{const b=[...document.querySelectorAll('.modal button')]
+  .find(x=>x.innerText==='Cancel'); b && b.click();})()`);
+await wait(400);
+check("cancelling keeps dirty settings open",
+  await evalJs(`document.querySelector('#viewTitle').innerText === 'Settings' &&
+    document.querySelector('#setCurrency').value === 'EUR'`));
+await click("#backBtn"); await wait(400);
+await evalJs(`document.querySelector('[data-confirm]').click()`); await wait(500);
+check("discard confirms leaving settings via Back",
+  await evalJs(`document.querySelector('#viewTitle').innerText === 'Today'`));
+
+// Round-2 audit: saving while a chosen photo is still being reduced
+// must wait instead of silently saving without the photo
+await click("#addBtn"); await wait(450);
+await evalJs(`(()=>{const i=document.querySelector('#f-name');
+  i.value='PhotoPet';
+  i.dispatchEvent(new Event('input',{bubbles:true}));
+  const bytes=Uint8Array.from(atob(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII='),
+    c=>c.charCodeAt(0));
+  const dt=new DataTransfer();
+  dt.items.add(new File([bytes],'pet.png',{type:'image/png'}));
+  const input=document.querySelector('input[type="file"]');
+  input.files=dt.files;
+  input.dispatchEvent(new Event('change',{bubbles:true}));
+  document.querySelector('.modal form').requestSubmit();})()`);
+await wait(350);
+check("save during photo reduction waits, form stays open",
+  await evalJs(`!!document.querySelector('.modal') &&
+    document.body.innerText.includes('Photo is still being prepared') &&
+    document.querySelector('#f-name').maxLength === 80`));
+await wait(900);
+check("photo preview appears after reduction",
+  await evalJs(`!!document.querySelector('[data-photo-preview]')`));
+await evalJs(`document.querySelector('.modal form').requestSubmit()`);
+await wait(600);
+check("pet saved with the reduced photo",
+  await evalJs(`(()=>{const st=JSON.parse(localStorage.getItem('petforge-v1'));
+    const p=st.pets.find(x=>x.name==='PhotoPet');
+    return !!p && p.photo.startsWith('data:image/jpeg');})()`));
 
 check("no console errors", consoleErrors.length === 0);
 if (consoleErrors.length) console.error(consoleErrors.join("\n"));

@@ -1,8 +1,8 @@
 /* PetForge offline shell. Copyright (c) A.R.J. All rights reserved. */
 "use strict";
-const CACHE = "petforge-v5";
+const CACHE = "petforge-v7";
 const CORE = ["./", "index.html", "style.css", "core.js", "guide.js", "app.js",
-  "manifest.webmanifest"];
+  "locale-en.js", "manifest.webmanifest"];
 const OPTIONAL = ["icon.svg", "icon-192.png", "icon-512.png",
   "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico"];
 self.addEventListener("install", (event) => {

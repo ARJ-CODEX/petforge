@@ -31,11 +31,13 @@ function createWindow() {
   Menu.setApplicationMenu(null);
   mainWindow.loadFile(path.join(__dirname, "..", "index.html"));
   // Navigation and window-open restrictions: the app is fully local.
+  const appDirUrl = "file://" + path.join(__dirname, "..").split(path.sep).join("/");
   mainWindow.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith("file://")) event.preventDefault();
+    if (!url.startsWith(appDirUrl + "/")) event.preventDefault();
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\//.test(url)) shell.openExternal(url);
+    if (/^https:\/\/github\.com\/ARJ-CODEX(\/|$)/.test(url))
+      shell.openExternal(url);
     return { action: "deny" };
   });
   mainWindow.webContents.session.setPermissionRequestHandler((_wc, permission, callback) => {

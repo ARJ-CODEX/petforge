@@ -1,6 +1,6 @@
 {
   "name": "petforge-desktop",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "PetForge for Windows by A.R.J.",
   "author": "A.R.J",
   "homepage": "https://github.com/ARJ-CODEX/petforge",
@@ -33,6 +33,7 @@
       "../core.js",
       "../guide.js",
       "../app.js",
+      "../locale-en.js",
       "../manifest.webmanifest",
       "../icon.svg",
       "../icon-192.png",

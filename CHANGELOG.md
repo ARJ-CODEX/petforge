@@ -4,11 +4,28 @@ Official downloads: https://github.com/ARJ-CODEX/petforge/releases
 
 All notable changes to PetForge are recorded here. Dates use ISO format.
 
+## [1.1.2] - 2026-12-22
+
+- Old photos over today's size cap are no longer silently lost: loading data whose photos cannot be kept preserves the exact stored copy for download first, and saving stays blocked until that copy is safe or explicitly discarded. Photo decoding is capped at two at a time with a decoded-dimension guard, list photos decode lazily, and saving no longer re-encodes the whole photo state just to measure it.
+- The English locale script is now included in the Android staging, the Windows package, and the offline shell cache; previously those builds loaded a missing file and device-locale digits were not normalized.
+- Backup files no longer contain the Pro license key, and importing a backup, loading samples, deleting all data, or restoring the automatic backup no longer drops a license already on the device.
+- Saving a form while a chosen photo is still being reduced now waits instead of silently saving without the photo, and a slower earlier photo pick can no longer overwrite a newer one.
+- An import that fails because another tab saved newer data no longer retries in a way that could overwrite that data or discard the automatic backup; the retry is limited to storage-full failures.
+- The Back button now asks before discarding unsaved Settings preferences, like the menu does; feeding logs are capped like dose logs; a completed Android share keeps its temporary file until the next export so the receiving app can finish reading it, while a cancelled share still cleans up.
+- Search no longer claims results were shortened when exactly 200 match, the emergency summary vaccine list matches its shortening note, form field limits match the stored limits, and more than 8 or duplicate dose/meal times are reported instead of silently dropped.
+- Documentation corrected: Android plugin list, lockfile-based install commands, and Windows reminder behavior.
+- Adaptive launcher icon foreground fits the Android safe zone, with density-specific legacy and round icons.
+
+- Android export now uses a real native save/share path (native save bridge or Capacitor Filesystem + Share) instead of a blob download that Android WebView silently drops; the success message appears only after the file is written, and cancelling or a failure is reported plainly. A native shell without a save path refuses honestly instead of pretending the export worked.
+- Deleting a pet or record from its edit form now closes the form too, so Save can no longer write to a deleted pet or record and claim success.
+- Undo after a newer change asks before discarding that newer change; a multi-tab conflict no longer offers an Undo that would revert the other tab's newer data, and unreadable data from another tab no longer blocks every later save.
+- Vaccine reminders are no longer silently capped at the first 200 vaccinations per pet; search states when only the first 200 matches are shown.
+- Dialogs lock page scroll and make the background inert; leaving Settings with unsaved preferences asks before discarding them; the notifications button reports the real permission result on Android.
+- Reproducible builds: lockfiles for root, mobile, and desktop, `npm ci` in every workflow, browser workflow checks in CI, and a `.gitignore` covering signing material and build output without hiding lockfiles. Desktop navigation and external links are restricted to the app folder and the official A.R.J GitHub page.
+
 ## [1.1.1] - 2026-12-17
 
 - Back law: Back on the main screen and closing the desktop window now ask Stay or Exit first, with a clear warning when unsaved work or a running operation would be lost. Internal Back stays immediate unless a form has unsaved changes.
-
-## Unreleased
 
 ## 1.1.0 — 2026-12-16
 

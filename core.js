@@ -119,6 +119,48 @@
     // SVG and remote URLs are rejected: they can carry script or tracking.
     return /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : "";
   }
+  /* Photos present in raw (stored/imported) data but not kept after
+     sanitizing, e.g. an older photo over today's size cap. Callers that
+     would overwrite the raw bytes must preserve them first, so a routine
+     save can never silently destroy the only copy of an old photo. */
+  function droppedPhotoCount(raw, clean) {
+    let rawPhotos = 0;
+    const pets = isObj(raw) && Array.isArray(raw.pets) ? raw.pets : [];
+    for (const p of pets) if (isObj(p)) {
+      if (typeof p.photo === "string" && p.photo) rawPhotos++;
+      if (Array.isArray(p.documents)) for (const d of p.documents)
+        if (isObj(d) && typeof d.photo === "string" && d.photo) rawPhotos++;
+    }
+    return Math.max(0, rawPhotos - stateSummary(clean).photoCount);
+  }
+  /* A small file can still decode to an enormous bitmap (decompression
+     bomb). Bound the decoded size before any canvas work; 100 MP keeps
+     current phone cameras working while refusing absurd dimensions. */
+  function photoDimensionsOk(width, height) {
+    return Number.isFinite(width) && Number.isFinite(height) &&
+      width > 0 && height > 0 && width <= 20000 && height <= 20000 &&
+      width * height <= 100000000;
+  }
+  /* Run jobs with at most `limit` active at once, FIFO. Each job gets a
+     release callback it must call exactly once when finished, so a burst
+     of large photo decodes cannot spike memory all at the same time. */
+  function createConcurrencyLimiter(limit) {
+    const max = Math.max(1, Math.floor(limit) || 1);
+    let active = 0;
+    const queue = [];
+    function pump() {
+      while (active < max && queue.length) {
+        active++;
+        const job = queue.shift();
+        let released = false;
+        job(() => {
+          if (released) return;
+          released = true; active--; pump();
+        });
+      }
+    }
+    return function run(job) { queue.push(job); pump(); };
+  }
 
   /* ---------- record sanitizers ---------- */
   function baseRecord(r, prefix) {
@@ -347,7 +389,7 @@
     const soon = soonDays == null ? state.settings.reminderSoonDays : soonDays;
     const items = [];
     for (const pet of state.pets) {
-      for (const v of pet.vaccines.slice(0, 200)) {
+      for (const v of pet.vaccines) {
         if (!v.nextDue) continue;
         const s = dueStatus(v.nextDue, t, soon);
         if (s.state === "ok") continue;
@@ -493,7 +535,9 @@
       scan("expenses", pet.expenses, (r) => r.description || r.category,
         (r) => "Expense · " + r.category + " · " + r.date);
     }
-    return hits.slice(0, 200);
+    // One extra hit lets the caller tell "exactly 200" from "more exist"
+    // without claiming truncation when there is none; it displays 200.
+    return hits.slice(0, 201);
   }
 
   /* ---------- emergency summary (plain text, printable) ---------- */
@@ -528,7 +572,7 @@
     lines.push("");
     lines.push("VACCINATIONS");
     if (!pet.vaccines.length) lines.push("- None recorded.");
-    for (const v of pet.vaccines)
+    for (const v of pet.vaccines.slice(0, 200))
       lines.push("- " + v.name + ": given " + (v.dateGiven || "not recorded") +
         ", next due " + (v.nextDue || "not recorded"));
     lines.push("");
@@ -546,12 +590,35 @@
   }
 
   /* ---------- backup export / import ---------- */
+  /* Sizes are measured in UTF-8 bytes everywhere: a backup full of
+     multibyte notes can be under the cap in string characters yet over
+     it as a file, and such an export must never be produced silently
+     only to be refused on re-import. */
+  function byteLength(text) {
+    return typeof TextEncoder !== "undefined"
+      ? new TextEncoder().encode(text).length : text.length;
+  }
+  /* Exact "UTF-8 bytes over limit?" without encoding the whole text on
+     every save: bytes are between the code-unit count and 3x it, so only
+     the gray zone near the limit needs a real encode. Encoding a
+     multi-megabyte photo state per dose tap is wasted UI-thread work. */
+  function exceedsByteLimit(text, limit) {
+    if (text.length > limit) return true;
+    if (text.length * 3 <= limit) return false;
+    return byteLength(text) > limit;
+  }
   function exportBackup(state, now) {
     const clean = sanitizeState(state);
+    // A backup is meant to be copied and shared for recovery, so it must
+    // never carry the Pro license key. The app keeps the key already on
+    // the device when such a backup is imported back.
+    const settings = Object.assign({}, clean.settings,
+      { licenseKey: "", proUnlocked: false });
     return JSON.stringify({ app: "PetForge", kind: "petforge-backup",
       version: VERSION, exportedAt: (now || new Date()).toISOString(),
-      pets: clean.pets, settings: clean.settings }); // compact: smaller backups
+      pets: clean.pets, settings }); // compact: smaller backups
   }
+  function backupByteLength(state) { return byteLength(exportBackup(state)); }
   function stateSummary(state) {
     // Counts an already-sanitized state directly; re-sanitizing tens of
     // thousands of records just to count them is wasted work.
@@ -580,7 +647,7 @@
   function importBackup(text) {
     if (typeof text !== "string" || !text.trim())
       return { ok: false, error: "The backup file is empty." };
-    if (text.length > LIMITS.importBytes)
+    if (byteLength(text) > LIMITS.importBytes)
       return { ok: false, error: "The backup file is too large." };
     let raw;
     try { raw = JSON.parse(text); }
@@ -589,15 +656,51 @@
       return { ok: false, error: "This is not a PetForge backup (no pet list found)." };
     if (raw.app !== undefined && raw.app !== "PetForge")
       return { ok: false, error: "This backup belongs to a different app." };
+    if (raw.kind !== undefined && raw.kind !== "petforge-backup")
+      return { ok: false, error: "This backup belongs to a different app." };
+    // A backup from a newer PetForge may carry fields this build would
+    // strip on the next save; refuse it instead of silently losing them.
+    if (Number(raw.version) > VERSION)
+      return { ok: false, error: "This backup was made by a newer " +
+        "PetForge version. Update PetForge, then import again." };
     const state = sanitizeState(raw);
+    // Never enter a state whose own export could not be re-imported:
+    // the wrapper/settings this build adds can push a near-cap file
+    // over the limit, which would trap the only copy of the records.
+    // The 1024-byte headroom matches the app's save/growth margin, so
+    // an accepted import can always be stored and re-exported.
+    if (backupByteLength(state) > LIMITS.importBytes - 1024)
+      return { ok: false, error: "This backup is too large to restore " +
+        "safely: re-exporting it would exceed the import limit. " +
+        "Remove large photos or old records on the source device, " +
+        "then export again." };
     const dropped = raw.pets.length - state.pets.length;
-    let rawRecords = 0;
-    for (const p of raw.pets) if (isObj(p))
+    let rawRecords = 0, rawPhotos = 0, rawLogEntries = 0;
+    for (const p of raw.pets) if (isObj(p)) {
+      if (typeof p.photo === "string" && p.photo) rawPhotos++;
       for (const kind of RECORD_KINDS)
-        if (Array.isArray(p[kind])) rawRecords += p[kind].length;
+        if (Array.isArray(p[kind])) {
+          rawRecords += p[kind].length;
+          for (const r of p[kind]) if (isObj(r)) {
+            if (kind === "documents" &&
+                typeof r.photo === "string" && r.photo) rawPhotos++;
+            if (kind === "medicines" && Array.isArray(r.doseLog))
+              rawLogEntries += r.doseLog.length;
+            if (kind === "feedings" && Array.isArray(r.log))
+              rawLogEntries += r.log.length;
+          }
+        }
+    }
+    let keptLogEntries = 0;
+    for (const p of state.pets) {
+      for (const m of p.medicines) keptLogEntries += m.doseLog.length;
+      for (const f of p.feedings) keptLogEntries += f.log.length;
+    }
     const summary = stateSummary(state);
     return { ok: true, state, petCount: state.pets.length, dropped,
       droppedRecords: Math.max(0, rawRecords - summary.totalRecords),
+      droppedPhotos: Math.max(0, rawPhotos - summary.photoCount),
+      droppedLogEntries: Math.max(0, rawLogEntries - keptLogEntries),
       summary,
       exportedAt: typeof raw.exportedAt === "string" &&
         !Number.isNaN(Date.parse(raw.exportedAt)) ? raw.exportedAt : "" };
@@ -708,11 +811,13 @@
   const api = { VERSION, LIMITS, SPECIES, EXPENSE_CATEGORIES, RECORD_KINDS,
     ENTITLEMENTS, escapeHtml, uid, isDateStr, parseDate, formatDate, todayStr,
     addDays, daysBetween, isTimeStr, ageText, dueStatus, safePhoto,
+    droppedPhotoCount, photoDimensionsOk, createConcurrencyLimiter,
     sanitizePet, sanitizeState, emptyState, defaultSettings,
     medicineDueOn, doseStatus, setDose, adherence, stockDaysLeft,
     collectReminders, dosesForDay, sortedWeights, weightStats,
     kgToLb, lbToKg, formatWeight, expenseSummary, formatMoney,
     searchAll, emergencySummary, exportBackup, importBackup, stateSummary, roundMoney,
+    byteLength, exceedsByteLimit, backupByteLength,
     validateLicenseKey, licenseChecksum, hasEntitlement, sampleState };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.PetForgeCore = api;

@@ -5,11 +5,11 @@ By A.R.J. The same guide is available inside the app (Guide in the menu).
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.1.1 (2026-12-17)
+**Current version:** 1.1.2 (2026-12-22)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/petforge/releases) (tag `v1.1.1`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/petforge/releases) (tag `v1.1.2`)
 
-Version 1.1.1 is a native Android release by A.R.J. Download `PetForge-1.1.1-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.1.2 is a native Android release by A.R.J. Download `PetForge-1.1.2-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 ### Verify before installing
 
@@ -43,7 +43,7 @@ Tap a dose button to mark it Given, tap again for Missed, again for Skipped, and
 
 Reminders collects overdue vaccines, appointments whose date has passed, unrecorded doses, low medicine supply, and items due within your reminder window (Settings). Red means overdue, amber means due today, gold means due soon.
 
-In Settings you can enable notifications. On Android and Windows, PetForge schedules local reminders on the device; nothing is sent to a server.
+In Settings you can enable notifications. On Android, PetForge schedules local reminders on the device; on Windows, it can show a reminder when the app opens. Nothing is sent to a server.
 
 ## Vaccinations
 
@@ -95,9 +95,9 @@ Search looks across every pet and record: names, breeds, microchip numbers, vacc
 
 ## Backup, import, and data safety
 
-Settings, then Export backup, saves one JSON file with all pets and records. Store it somewhere safe; it contains your pet records and photos.
+Settings, then Export backup, creates one JSON file with all pets and records. On Android, choose where to save or share the file; PetForge confirms only after the save or share completes, and says plainly if you cancel. In a browser or on desktop, a download starts instead; if you cancel the save dialog, no file is saved. A backup that would be too large to re-import is refused while adding records, and PetForge warns instead of claiming success if an older oversized backup is exported. Store the file somewhere safe; it contains your pet records and photos, but not your Pro license key, which stays on this device when a backup is imported.
 
-Import backup reads a PetForge backup file, validates every record, and shows a preview (pets, records, photos, and anything invalid that will be skipped) before replacing current data. Invalid or hostile records are dropped, never executed. Before an import, sample load, or delete-all, PetForge keeps one automatic backup of the previous data on the device (Settings, Restore automatic backup), and you can undo right after importing or deleting a pet or record.
+Import backup reads a PetForge backup file, validates every record, and shows a preview (pets, records, photos, and anything invalid that will be skipped) before replacing current data. Invalid or hostile records are dropped, never executed. Before an import, sample load, or delete-all, PetForge keeps one automatic backup of the previous data on the device (Settings, Restore automatic backup) and warns if that copy could not be stored; you can undo right after importing or deleting a pet or record.
 
 Because data lives on the device, export a backup before changing phones or reinstalling. Clearing the app's storage deletes local records.
 

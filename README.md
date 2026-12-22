@@ -17,11 +17,11 @@ advice for vaccination schedules, medicines, doses, and diet.
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.1.1 (2026-12-17)
+**Current version:** 1.1.2 (2026-12-22)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/petforge/releases) (tag `v1.1.1`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/petforge/releases) (tag `v1.1.2`)
 
-Version 1.1.1 is a native Android release by A.R.J. Download `PetForge-1.1.1-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.1.2 is a native Android release by A.R.J. Download `PetForge-1.1.2-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 ### Verify before installing
 
@@ -76,7 +76,7 @@ Back inside PetForge works immediately: it closes the open panel, sheet, or view
 
 - **Android:** build the APK with the GitHub Actions workflow in
   `.github/workflows/android.yml` (Capacitor), or locally with
-  `cd mobile && npm install && npm run stage && npx cap add android &&
+  `cd mobile && npm ci && npm run stage && npx cap add android &&
   npx cap sync android`, then build in Android Studio or with Gradle.
   The debug APK is installable directly; a
   release build requires your own signing key.
@@ -84,7 +84,7 @@ Back inside PetForge works immediately: it closes the open panel, sheet, or view
   `.github/workflows/windows.yml` (Electron + electron-builder), or locally:
 
   ```sh
-  cd desktop && npm install && npm run dist
+  cd desktop && npm ci && npm run dist
   ```
 
 - **Development:** the shared application code is plain HTML, CSS, and
@@ -106,13 +106,13 @@ Back inside PetForge works immediately: it closes the open panel, sheet, or view
   integration, navigation restrictions, and one narrow validated IPC channel
   for notifications.
 - The Android build uses Capacitor with HTTPS scheme, no cleartext traffic,
-  and only the local-notifications and app-lifecycle plugins.
+  and only the app-lifecycle, local-notifications, filesystem, and share plugins (the last two only for the export you start).
 
 ## Project layout
 
 | Path | Purpose |
 | --- | --- |
-| `index.html`, `style.css`, `app.js` | Application interface |
+| `index.html`, `style.css`, `app.js`, `locale-en.js` | Application interface |
 | `core.js` | Pure domain logic (validation, schedules, reminders, backup, licensing) |
 | `guide.js` | In-app user guide |
 | `sw.js`, `manifest.webmanifest` | Offline shell and install metadata |
