@@ -271,7 +271,7 @@ test("repository files: license, icons, manifest, CSP, no white in icon", () => 
   assert.match(html, /Content-Security-Policy/);
   assert.match(html, /default-src 'self'/);
   assert.ok(!/https?:\/\/(?!github\.com\/ARJ-CODEX)/.test(
-    html.replace(/github\.com\/ARJ-CODEX/g, "")), "no external resources");
+    html.replace(/https:\/\/github\.com\/ARJ-CODEX/g, "").replace(/https:\/\/arj-(apps|donate)\.pages\.dev/g, "")), "no external resources");
   for (const f of ["icon.svg", "icon-512.png", "icon-192.png", "icon-1024.png",
     "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico",
     "docs/icon-framing.png", "GUIDE.md", "README.md", "CHANGELOG.md",
@@ -370,7 +370,7 @@ test("guide parity, SW assets, android icons, no unlimited claim", () => {
   }
   assert.ok(!guideJs.includes("##"), "in-app guide must not contain raw markdown");
   const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
-  assert.match(sw, /petforge-v7/);
+  assert.match(sw, /petforge-v9/);
   for (const asset of ["index.html", "style.css", "core.js", "guide.js", "app.js",
     "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
     "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico"]) {
@@ -393,7 +393,7 @@ test("guide parity, SW assets, android icons, no unlimited claim", () => {
 
 test("re-review: SW tolerates missing icons, multi-tab and quota guards present", () => {
   const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
-  assert.match(sw, /petforge-v7/);
+  assert.match(sw, /petforge-v9/);
   assert.match(sw, /Promise\.allSettled\(OPTIONAL/);
   assert.match(sw, /addAll\(CORE\)/);
   const app = fs.readFileSync(path.join(root, "app.js"), "utf8");

@@ -337,3 +337,53 @@ input[type="number"], input[inputmode="numeric"], input[inputmode="decimal"] {
 .pet-head-main,.pet-card,.stat{min-width:0}
 #toast{overflow-wrap:anywhere}
 html,body{overflow-x:clip}
+
+/* A.R.J links: GitHub, apps home, donate */
+.arj-links{display:flex;align-items:center;justify-content:center;gap:14px}
+.arj-links a{width:46px;height:46px;flex:none;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#f6d365;background:linear-gradient(160deg,#23232f,#101016);border:1px solid rgba(232,183,58,.55);box-shadow:0 8px 20px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,240,190,.28);transition:transform .18s cubic-bezier(.22,.9,.28,1);text-decoration:none}
+.arj-links a:hover{transform:translateY(-2px) scale(1.04);border-color:#e01e2b}
+.arj-links a:active{transform:scale(.93)}
+.arj-links a:focus-visible{outline:2px solid #f6d365;outline-offset:2px}
+.arj-links svg{width:25px;height:25px;fill:currentColor}
+.arj-links img{width:100%;height:100%;object-fit:cover;display:block}
+.arj-copy{margin:5px 0 0;text-align:center;color:#aa9c78;font-size:12.5px;letter-spacing:.4px}
+@media(prefers-reduced-motion:reduce){.arj-links a{transition:none;}}
+
+/* A.R.J links, truly menu-only for PetForge: on phones the rail IS the
+   bottom nav, so the icons must not sit in it (that stacked an icon
+   strip above the nav). Phone: rail set hidden, the one visible set is
+   inside the Settings panel (reachable from the bottom nav). Desktop:
+   side-rail set only, Settings panel set hidden. Exactly one set is
+   visible in any state and there is no footer bar. The shell is
+   exactly one viewport tall and #main is the only content scroller,
+   ending above the rail, so nothing scrolls under the nav. */
+html,body{height:100%}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+#app{flex:1 1 auto;min-height:0}
+#rail{position:relative;top:auto;height:auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+#rail>.arj-links{margin-top:auto;padding-top:16px}
+.rail-foot{margin-top:10px}
+#main{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:clip;padding-bottom:24px;scroll-padding-bottom:24px;overscroll-behavior:contain}
+.arj-panel-links{display:none}
+.rail-foot::after{content:"\00A9 A.R.J";display:block;margin-top:6px;color:#aa9c78;font-size:12.5px;letter-spacing:.4px}
+/* Toast floats clear of the sidebar footer on desktop. */
+@media(min-width:821px){#toast{left:calc(50% + 118px);bottom:calc(24px + env(safe-area-inset-bottom))!important}}
+@media(max-width:820px){
+  #app{flex-direction:column}
+  #main{order:1;padding:16px 15px 24px}
+  #rail{order:2;position:relative;left:auto;right:auto;bottom:auto;flex:none;overflow:visible}
+  #rail>.arj-links,.rail-foot{display:none}
+  .arj-panel-links{display:block;margin:0 0 16px;padding:16px;text-align:center}
+  #navList .nav-btn{font-size:12px;letter-spacing:-.4px;padding-left:0;padding-right:0}
+  #navList .nav-btn span{white-space:nowrap}
+  /* Toast above the bottom nav on phones, never over it. */
+  #toast{bottom:calc(96px + env(safe-area-inset-bottom))!important}
+}
+/* Modal/sheet/guide covers the screen; hide rail and pill under it so
+   neither is overlapped by, nor pokes over, the sheet. */
+body:has(.modal-backdrop,.modal-back,.sheet-back,.overlay,.arj-guide-backdrop,.arj-exit-backdrop) #rail{visibility:hidden}
+@media print{
+  body{display:block;height:auto;overflow:visible}
+  #app{display:block}
+  #main{overflow:visible;padding-bottom:0}
+}

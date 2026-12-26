@@ -4,6 +4,10 @@ Official downloads: https://github.com/ARJ-CODEX/petforge/releases
 
 All notable changes to PetForge are recorded here. Dates use ISO format.
 
+## [1.1.3] - 2026-12-26
+
+- Added the A.R.J link icons (GitHub, apps home, and coffee donate) in the app. No Pro checkout is configured in this release, and no payment is taken in the app; to support A.R.J, use the coffee (donate) icon in the app or the official donate page: https://arj-donate.pages.dev. The free version is complete.
+
 ## [1.1.2] - 2026-12-22
 
 - Old photos over today's size cap are no longer silently lost: loading data whose photos cannot be kept preserves the exact stored copy for download first, and saving stays blocked until that copy is safe or explicitly discarded. Photo decoding is capped at two at a time with a decoded-dimension guard, list photos decode lazily, and saving no longer re-encodes the whole photo state just to measure it.

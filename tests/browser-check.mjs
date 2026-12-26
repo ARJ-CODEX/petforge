@@ -308,9 +308,29 @@ check("nav to today (mobile)", await click('[data-action="nav"][data-view="today
 await wait(600);
 check("no horizontal overflow (mobile)",
   await evalJs(`document.documentElement.scrollWidth <= window.innerWidth + 1`));
-check("bottom paw-trail nav visible",
+check("phone: bottom nav only, no A.R.J strip above it, no footer bar",
   await evalJs(`(()=>{const r=document.querySelector('#rail').getBoundingClientRect();
-    return r.bottom >= window.innerHeight - 2 && r.height < 120;})()`));
+    const m=document.querySelector('#main').getBoundingClientRect();
+    const vis=(e)=>!!e&&getComputedStyle(e).display!=='none'&&e.getBoundingClientRect().height>0;
+    return r.bottom >= window.innerHeight - 2 && r.height < 110 && m.bottom<=r.top+1 &&
+      !document.querySelector('.arj-footer') &&
+      !vis(document.querySelector('#rail>.arj-links')) &&
+      !vis(document.querySelector('.rail-foot')) &&
+      !document.querySelector('.arj-panel-links') &&
+      document.body.scrollHeight<=window.innerHeight;})()`));
+await click('[data-action="nav"][data-view="settings"]'); await wait(450);
+check("phone Settings panel: one A.R.J icon set + (c) inside panel, clear of nav",
+  await evalJs(`(()=>{const panel=document.querySelector('.arj-panel-links');
+    const r=document.querySelector('#rail').getBoundingClientRect();
+    const vis=(e)=>!!e&&getComputedStyle(e).display!=='none'&&e.getBoundingClientRect().height>0;
+    const links=panel?[...panel.querySelectorAll('.arj-links a')]:[];
+    const pr=panel?panel.getBoundingClientRect():null;
+    return vis(panel) && links.length===3 &&
+      links.map(a=>a.getAttribute('href')).join(' ')==='https://github.com/ARJ-CODEX https://arj-apps.pages.dev https://arj-donate.pages.dev' &&
+      panel.innerText.includes('\u00A9 A.R.J') && pr.bottom<=r.top &&
+      !vis(document.querySelector('#rail>.arj-links')) &&
+      !document.querySelector('.arj-footer');})()`));
+await click('[data-action="nav"][data-view="today"]'); await wait(400);
 // Reduced motion + offline shell assets
 check("service worker file and manifest reachable",
   await evalJs(`Promise.all([fetch('sw.js'),fetch('manifest.webmanifest'),
@@ -326,6 +346,12 @@ await evalJs(`localStorage.setItem('petforge-v1',
 await wait(1000);
 const toastText = () => evalJs(`document.querySelector('#toast').innerText`);
 await click('[data-action="nav"][data-view="settings"]'); await wait(400);
+check("desktop Settings: side-rail A.R.J set only, panel set hidden, no footer",
+  await evalJs(`(()=>{const vis=(e)=>!!e&&getComputedStyle(e).display!=='none'&&e.getBoundingClientRect().height>0;
+    return vis(document.querySelector('#rail>.arj-links')) &&
+      document.querySelectorAll('#rail>.arj-links a').length===3 &&
+      !vis(document.querySelector('.arj-panel-links')) &&
+      !document.querySelector('.arj-footer');})()`));
 
 // Native save bridge: no success before the shell reports completion
 await evalJs(`window.__saved = null;

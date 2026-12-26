@@ -5,17 +5,17 @@ By A.R.J. The same guide is available inside the app (Guide in the menu).
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.1.2 (2026-12-22)
+**Current version:** 1.1.3 (2026-12-26)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/petforge/releases) (tag `v1.1.2`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/petforge/releases) (tag `v1.1.3`)
 
-Version 1.1.2 is a native Android release by A.R.J. Download `PetForge-1.1.2-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.1.3 is a native Android release by A.R.J. Download `PetForge-1.1.3-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 ### Verify before installing
 
 - Download only from the official GitHub Releases page above.
 - Verify the SHA-256 checksum of every downloaded asset against `SHA256SUMS` published with this release before installing or running it; checksum verification does not replace code signing.
-- No Pro checkout, sponsor link, crypto gateway, or wallet address is configured in this release, and no payment is taken in the app. The free version is complete.
+- No Pro checkout is configured in this release, and no payment is taken in the app. To support A.R.J, use the coffee (donate) icon in the app or the official donate page: https://arj-donate.pages.dev. The free version is complete.
 - See [CHANGELOG.md](CHANGELOG.md) for version history and update notes. Back up or export your data before updating when the app provides an export option.
 <!-- download-status:end -->
 
@@ -105,7 +105,7 @@ Because data lives on the device, export a backup before changing phones or rein
 
 The free version is complete for record keeping: up to 60 pets, vaccines, medicines, weight, feeding, appointments, health, documents, expenses, reminders, search, backup, and emergency summaries.
 
-Pro is planned to add multi-device sync, family sharing, vet-ready PDF reports, and priority support. When Pro is available through official A.R.J channels, you activate it in Settings with the license key you receive. This build contains no payment processing and will never ask for card details.
+Pro is planned to add multi-device sync, family sharing, vet-ready PDF reports, and priority support. When Pro is available through official A.R.J channels, you activate it in Settings with the license key you receive. No Pro checkout is configured; this build contains no payment processing and will never ask for card details. To support A.R.J, use the coffee (donate) icon at the top of Settings on phones, or in the side menu on larger screens, which opens the official donate page: https://arj-donate.pages.dev. Only trust donation details on that official page.
 
 ## Navigation and accessibility
 

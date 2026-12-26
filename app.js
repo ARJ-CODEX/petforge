@@ -913,10 +913,18 @@
       "<h3>" + esc(section.title) + "</h3>" +
       section.body.map((p) => "<p>" + esc(p) + "</p>").join("")).join("") + "</div>";
   }
+  function arjPanelLinksHtml() {
+    return '<section class="card arj-panel-links" aria-label="A.R.J links">' +
+      '<nav class="arj-links" aria-label="A.R.J links">' +
+      '<a href="https://github.com/ARJ-CODEX" target="_blank" rel="noopener noreferrer" aria-label="A.R.J on GitHub" title="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a>' +
+      '<a href="https://arj-apps.pages.dev" target="_blank" rel="noopener noreferrer" aria-label="A.R.J apps" title="A.R.J apps"><img src="arj-home.webp" alt=""></a>' +
+      '<a href="https://arj-donate.pages.dev" target="_blank" rel="noopener noreferrer" aria-label="Support A.R.J" title="Support A.R.J"><img src="arj-donate.webp" alt=""></a></nav>' +
+      '<p class="arj-copy">© A.R.J</p></section>';
+  }
   function viewSettings() {
     const s = state.settings;
     const pro = s.proUnlocked;
-    return '<div class="grid">' +
+    return arjPanelLinksHtml() + '<div class="grid">' +
       '<div class="card"><h3>Preferences</h3>' +
       '<div class="field"><label for="setUnit">Weight unit</label><select id="setUnit">' +
       '<option value="kg"' + (s.weightUnit === "kg" ? " selected" : "") + ">Kilograms (kg)</option>" +
@@ -950,8 +958,11 @@
       "reminders, search, backup, and emergency summaries.</p>" +
       "<p class=\"muted\">Pro is planned to add multi-device sync, family sharing, vet-ready PDF " +
       "reports, and priority support. When Pro is available through official A.R.J channels, " +
-      "activate it here with the license key you receive. This build contains no payment " +
-      "processing and never asks for card details.</p>" +
+      "activate it here with the license key you receive. No Pro checkout is configured; " +
+      "this build contains no payment processing and never asks for card details. " +
+      "To support A.R.J, use the coffee (donate) icon at the top of Settings " +
+      "on phones, or in the side menu on larger screens — it opens the official " +
+      "donate page. Only trust donation details there.</p>" +
       (pro ? '<p><span class="chip ok">Pro license active on this device</span></p>' +
         '<button type="button" class="ghost-btn" data-action="remove-license">Remove license from this device</button>'
         : '<div class="field"><label for="licenseKey">License key</label>' +
@@ -967,7 +978,7 @@
       "and record stored on this device. Export a backup first if you may need them.</p>" +
       '<button type="button" class="danger-btn" data-action="clear-data">Delete all data</button></div>' +
       "</div><br>" + disclaimerHtml() +
-      '<p class="small faint">PetForge · FORGE · by A.R.J · github.com/ARJ-CODEX · ' +
+      '<p class="small faint">PetForge · FORGE · by A.R.J · ' +
       "Proprietary A.R.J License. Works offline; data stays on this device.</p>";
   }
 
