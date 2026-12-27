@@ -95,9 +95,9 @@ test("import quota retry cannot overwrite another tab or drop the safety copy", 
 test("photo reduction cannot be saved past or overwritten by a stale pick", () => {
   const app = read("app.js");
   assert.match(app, /let photoPending = false/);
-  assert.match(app, /if \(photoPending\) \{/,
+  assert.match(app, /if \(photoPending \|\| attachmentPending > 0\) \{/,
     "submit waits for the chosen photo instead of saving without it");
-  assert.match(app, /Photo is still being prepared/);
+  assert.match(app, /photo or attachment is still being prepared/);
   assert.match(app, /if \(generation !== photoGeneration\) return;/,
     "a slower earlier pick cannot overwrite a newer one");
   assert.match(app, /photoGeneration\+\+; photoPending = false;/,

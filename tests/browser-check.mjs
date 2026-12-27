@@ -598,7 +598,7 @@ await evalJs(`(()=>{const i=document.querySelector('#f-name');
 await wait(350);
 check("save during photo reduction waits, form stays open",
   await evalJs(`!!document.querySelector('.modal') &&
-    document.body.innerText.includes('Photo is still being prepared') &&
+    document.body.innerText.includes('still being prepared') &&
     document.querySelector('#f-name').maxLength === 80`));
 await wait(900);
 check("photo preview appears after reduction",
@@ -609,6 +609,66 @@ check("pet saved with the reduced photo",
   await evalJs(`(()=>{const st=JSON.parse(localStorage.getItem('petforge-v1'));
     const p=st.pets.find(x=>x.name==='PhotoPet');
     return !!p && p.photo.startsWith('data:image/jpeg');})()`));
+
+// Paid-tier improvements free: templates, PDF/ICS buttons, attachments
+await evalJs(`(()=>{const st=window.PetForgeCore.sampleState();
+  localStorage.setItem('petforge-v1', JSON.stringify(st)); location.reload();})()`);
+await wait(700);
+await click('[data-action="nav"][data-view="pets"]'); await wait(400);
+await click('[data-action="open-pet"]'); await wait(500);
+check("pet overview shows free PDF, calendar, and care templates",
+  await evalJs(`document.body.innerText.includes('Vet record PDF (free)') &&
+    document.body.innerText.includes('Calendar (.ics)') &&
+    document.body.innerText.includes('Care plan templates (free)') &&
+    document.body.innerText.includes('not a medical schedule')`));
+const apptBefore = await evalJs(
+  `JSON.parse(localStorage.getItem('petforge-v1')).pets[0].appointments.length`);
+await click('[data-action="template-add"]'); await wait(500);
+check("template add creates one appointment reminder",
+  await evalJs("JSON.parse(localStorage.getItem('petforge-v1'))" +
+    ".pets[0].appointments.length === " + (apptBefore + 1)));
+// Attach a scanned photo to a document record through the real form
+await click('[data-action="tab"][data-tab="documents"]'); await wait(400);
+await click('[data-action="add-record"][data-kind="documents"]'); await wait(450);
+await evalJs(`(()=>{const t=document.querySelector('#f-title');
+  t.value='Lab result scan';
+  t.dispatchEvent(new Event('input',{bubbles:true}));
+  const bytes=Uint8Array.from(atob(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII='),
+    c=>c.charCodeAt(0));
+  const dt=new DataTransfer();
+  dt.items.add(new File([bytes],'lab-scan.png',{type:'image/png'}));
+  const input=document.querySelector('[data-attachments-input]');
+  input.files=dt.files;
+  input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+await wait(900);
+check("attachment preview listed in form",
+  await evalJs(`document.body.innerText.includes('lab-scan.png') &&
+    !!document.querySelector('.attachment-item img')`));
+await evalJs(`document.querySelector('.modal form').requestSubmit()`);
+await wait(600);
+check("document saved with bounded JPEG attachment, shown with count",
+  await evalJs(`(()=>{const st=JSON.parse(localStorage.getItem('petforge-v1'));
+    const d=st.pets[0].documents.find(x=>x.title==='Lab result scan');
+    return !!d && d.attachments.length===1 &&
+      d.attachments[0].photo.startsWith('data:image/jpeg') &&
+      document.body.innerText.includes('lab-scan.png');})()`));
+// Phone width: new overview content scrolls, no horizontal overflow
+await send("Emulation.setDeviceMetricsOverride",
+  { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+await click('[data-action="tab"][data-tab="overview"]'); await wait(500);
+const phoneMetrics = await evalJs(`(()=>{const m=document.querySelector('#main'); m.scrollTop=100000;
+  return {sw: document.documentElement.scrollWidth, iw: window.innerWidth,
+    y: m.scrollTop, h: document.body.scrollHeight,
+    dh: document.documentElement.scrollHeight,
+    tpl: document.body.innerText.includes('Care plan templates'),
+    title: document.querySelector('#viewTitle').innerText};})()`);
+console.log("phone metrics", JSON.stringify(phoneMetrics));
+check("phone overview: no horizontal overflow, page scrolls to templates",
+  phoneMetrics.sw <= phoneMetrics.iw + 1 && phoneMetrics.y > 0);
+await send("Emulation.setDeviceMetricsOverride",
+  { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+await wait(400);
 
 check("no console errors", consoleErrors.length === 0);
 if (consoleErrors.length) console.error(consoleErrors.join("\n"));

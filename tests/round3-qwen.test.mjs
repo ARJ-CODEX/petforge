@@ -40,7 +40,7 @@ test("autosave path preserves old photos: dropped-on-load photos are counted and
     "both oversized old photos are reported, kept ones are not");
   assert.equal(clean.pets[0].photo, "", "oversized photo not kept in state");
   assert.equal(clean.pets[1].photo, keptPhoto, "neighbor: valid photo kept");
-  assert.equal(clean.pets[0].documents[1].photo, keptPhoto);
+  assert.equal(clean.pets[0].documents[1].attachments[0].photo, keptPhoto, "legacy document photo migrated to first attachment");
   assert.equal(Core.droppedPhotoCount(clean, clean), 0,
     "already-clean state drops nothing on the next save");
   // A routine save serializes the whole state and trims no photos.
@@ -124,6 +124,6 @@ test("photo decode concurrency is capped at two, FIFO, with a dimension guard", 
   assert.match(app, /photoDecodeGate\(\(release\) => \{/);
   assert.match(app, /if \(!C\.photoDimensionsOk\(img\.width, img\.height\)\)/);
   assert.match(app, /That image's dimensions are too large\./);
-  assert.equal((app.match(/loading="lazy" decoding="async"/g) || []).length, 3,
-    "pet, switcher, and document photos decode lazily and async");
+  assert.equal((app.match(/loading="lazy" decoding="async"/g) || []).length, 4,
+    "pet, switcher, document, and attachment photos decode lazily and async");
 });

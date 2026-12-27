@@ -4,6 +4,25 @@ Official downloads: https://github.com/ARJ-CODEX/petforge/releases
 
 All notable changes to PetForge are recorded here. Dates use ISO format.
 
+## [1.2.0] - 2026-12-27
+
+- Vet record PDF is now free: a real full-record PDF generated on the device (profile, allergies, medicines with adherence, vaccinations, weight, feeding, appointments, documents, expenses), with JPEG attachments embedded and any others listed by name. Android uses the native save/share path with honest cancel/failure reporting; a text-only save shell refuses instead of writing a corrupt PDF.
+- Care plan templates are free: species and age-stage reminder suggestions on each pet's Overview, added as ordinary appointment reminders with undo. They are suggestions to discuss with a veterinarian, not a medical schedule.
+- Scanned/photo attachments on every record: up to 3 per record and 90 per pet, reduced automatically, searchable by name, included in backups, with older document photos migrated automatically. Backup format version 2, so older builds refuse a new backup instead of silently dropping attachments.
+- Calendar (.ics) export is free: scheduled appointments and vaccination due dates with reminders, for one pet or all pets, generated on the device.
+- Large vet PDFs encode correctly at any size, and the app refuses to save a file it cannot encode instead of reporting success.
+- Care template reminders repeat on their interval; marking one done schedules the next occurrence.
+- Calendar export event identifiers are collision-proof, and all three A.R.J links open from the Windows app.
+- Medicine start dates are never invented: an unknown start date shows as not recorded in the app and the vet PDF, and PDF adherence matches the medicine card exactly.
+- A missed recurring appointment occurrence stays visible as overdue beside the next occurrence; the next occurrence carries attachments, and record/attachment limits are reported instead of silently dropping it.
+- Editing a record can no longer lose its attachments to the per-pet attachment budget.
+- Android CI builds and signs the release APK with the A.R.J release key and publishes SHA256SUMS, failing rather than publishing an unsigned APK.
+- No Pro checkout is configured in this release, and no payment is taken in the app; to support A.R.J, use the coffee (donate) icon in the app or the official donate page: https://arj-donate.pages.dev. The free version is complete.
+
+## [1.1.4] - 2026-12-27
+
+- Removed the "By A.R.J" text from the app interface; the A.R.J link icons and © A.R.J remain. No Pro checkout is configured in this release, and no payment is taken in the app; to support A.R.J, use the coffee (donate) icon in the app or the official donate page: https://arj-donate.pages.dev. The free version is complete.
+
 ## [1.1.3] - 2026-12-26
 
 - Added the A.R.J link icons (GitHub, apps home, and coffee donate) in the app. No Pro checkout is configured in this release, and no payment is taken in the app; to support A.R.J, use the coffee (donate) icon in the app or the official donate page: https://arj-donate.pages.dev. The free version is complete.

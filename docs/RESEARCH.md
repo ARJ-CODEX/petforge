@@ -68,5 +68,6 @@ owner was given and reminds before the next due date.
 - Data is on-device only in this version; moving devices requires the
   backup export/import flow. Sync is a planned Pro feature, not present.
 - Android release signing and Windows code signing require the owner's
-  certificates; CI produces an installable debug APK and unsigned Windows
-  installer/portable builds until signing secrets are configured.
+  certificates; Android CI signs the release APK from secrets and fails
+  rather than publishing unsigned, and generates SHA256SUMS. Windows
+  installer/portable builds remain unsigned until a certificate exists.

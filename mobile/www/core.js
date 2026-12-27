@@ -4,10 +4,11 @@
    replace a veterinarian. */
 "use strict";
 (function (global) {
-  const VERSION = 1;
+  const VERSION = 2; // v2: per-record attachments (older builds refuse, never strip)
   const LIMITS = {
     pets: 60, recordsPerPet: 4000, doseLogPerMed: 2000,
     name: 80, short: 120, long: 4000, photoBytes: 900000,
+    attachmentsPerRecord: 3, attachmentsPerPet: 90,
     importBytes: 32000000
   };
   const SPECIES = ["Dog", "Cat", "Bird", "Rabbit", "Fish", "Reptile",
@@ -128,8 +129,14 @@
     const pets = isObj(raw) && Array.isArray(raw.pets) ? raw.pets : [];
     for (const p of pets) if (isObj(p)) {
       if (typeof p.photo === "string" && p.photo) rawPhotos++;
-      if (Array.isArray(p.documents)) for (const d of p.documents)
-        if (isObj(d) && typeof d.photo === "string" && d.photo) rawPhotos++;
+      for (const kind of RECORD_KINDS) if (Array.isArray(p[kind]))
+        for (const d of p[kind]) if (isObj(d)) {
+          if (kind === "documents" && typeof d.photo === "string" && d.photo &&
+              !(Array.isArray(d.attachments) && d.attachments.some((a) =>
+                isObj(a) && a.photo === d.photo))) rawPhotos++;
+          if (Array.isArray(d.attachments)) for (const a of d.attachments)
+            if (isObj(a) && typeof a.photo === "string" && a.photo) rawPhotos++;
+        }
     }
     return Math.max(0, rawPhotos - stateSummary(clean).photoCount);
   }
@@ -163,8 +170,33 @@
   }
 
   /* ---------- record sanitizers ---------- */
+  /* Bounded scanned/photo attachments on every record kind. Only the
+     same bounded raster data URLs as pet photos; names are plain text.
+     Legacy document.photo migrates in sanitizeDocument. */
+  function sanitizeAttachments(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set(); const out = [];
+    for (const a of list) {
+      if (!isObj(a)) continue;
+      const photo = safePhoto(a.photo);
+      if (!photo || seen.has(photo)) continue;
+      seen.add(photo);
+      out.push({ id: safeId(a.id, "att"),
+        name: str(a.name, 60) || "Attachment", photo });
+      if (out.length >= LIMITS.attachmentsPerRecord) break;
+    }
+    return out;
+  }
   function baseRecord(r, prefix) {
-    return { id: safeId(r && r.id, prefix), notes: str(r && r.notes, LIMITS.long) };
+    return { id: safeId(r && r.id, prefix), notes: str(r && r.notes, LIMITS.long),
+      attachments: sanitizeAttachments(r && r.attachments) };
+  }
+  function attachmentCount(pet) {
+    let n = 0;
+    for (const kind of RECORD_KINDS)
+      for (const r of (pet && pet[kind]) || [])
+        n += Array.isArray(r.attachments) ? r.attachments.length : 0;
+    return n;
   }
   function sanitizeVaccine(r) {
     if (!isObj(r) || !str(r.name)) return null;
@@ -193,7 +225,7 @@
     return Object.assign(baseRecord(r, "med"), {
       name: str(r.name), dose: str(r.dose, 60),
       times, everyDays: Math.round(num(r.everyDays, 1, 365, 1)),
-      startDate: isDateStr(r.startDate) ? r.startDate : todayStr(),
+      startDate: isDateStr(r.startDate) ? r.startDate : "", // never fabricate a start date
       endDate: isDateStr(r.endDate) ? r.endDate : "",
       stock: r.stock === "" || r.stock == null ? "" : Math.round(num(r.stock, 0, 100000, "")),
       active: r.active !== false,
@@ -228,7 +260,9 @@
       title: str(r.title), date: r.date,
       time: isTimeStr(r.time) ? r.time : "", clinic: str(r.clinic),
       reason: str(r.reason, 300),
-      status: ["scheduled", "done", "cancelled"].includes(r.status) ? r.status : "scheduled"
+      status: ["scheduled", "done", "cancelled"].includes(r.status) ? r.status : "scheduled",
+      repeatDays: Number.isInteger(r.repeatDays) && r.repeatDays >= 1 &&
+        r.repeatDays <= 730 ? r.repeatDays : 0
     });
   }
   function sanitizeCondition(r) {
@@ -242,10 +276,17 @@
   }
   function sanitizeDocument(r) {
     if (!isObj(r) || !str(r.title)) return null;
-    return Object.assign(baseRecord(r, "doc"), {
+    const rec = Object.assign(baseRecord(r, "doc"), {
       title: str(r.title), type: str(r.type, 60) || "Note",
-      date: isDateStr(r.date) ? r.date : "", photo: safePhoto(r.photo)
+      date: isDateStr(r.date) ? r.date : "", photo: ""
     });
+    const legacy = safePhoto(r.photo);
+    if (legacy && !rec.attachments.some((a) => a.photo === legacy))
+      rec.attachments = [{ id: safeId(r.id, "doc") + "-photo",
+        name: "Document photo", photo: legacy }]
+        .concat(rec.attachments).slice(0, LIMITS.attachmentsPerRecord);
+    // photo stays empty: attachments[0] is the image, stored once.
+    return rec;
   }
   function roundMoney(amount) {
     // Decimal-string shift so 1.005 rounds to 1.01 despite binary floats.
@@ -267,6 +308,9 @@
     appointments: sanitizeAppointment, conditions: sanitizeCondition,
     documents: sanitizeDocument, expenses: sanitizeExpense };
 
+  function sanitizeRecord(kind, r) {
+    return SANITIZERS[kind] ? SANITIZERS[kind](r) : null;
+  }
   function sanitizePet(p) {
     if (!isObj(p) || !str(p.name, LIMITS.name)) return null;
     const pet = {
@@ -291,6 +335,14 @@
         seen.add(rec.id); out.push(rec);
       }
       pet[kind] = out;
+    }
+    // Per-pet attachment budget: deterministic trim in kind order so a
+    // hostile import cannot bloat storage; import counts the dropped.
+    let budget = LIMITS.attachmentsPerPet;
+    for (const kind of RECORD_KINDS) for (const rec of pet[kind]) {
+      if (rec.attachments.length > budget)
+        rec.attachments = rec.attachments.slice(0, Math.max(0, budget));
+      budget -= rec.attachments.length;
     }
     return pet;
   }
@@ -399,10 +451,22 @@
       }
       for (const a of pet.appointments) {
         if (a.status !== "scheduled") continue;
-        const s = dueStatus(a.date, t, soon);
+        // A missed recurring occurrence must stay visible as overdue;
+        // rolling straight to the next date hid it entirely.
+        if (a.repeatDays && a.date < t) {
+          const missed = addDays(nextOccurrenceDate(a, t), -a.repeatDays);
+          if (missed < t) items.push({ kind: "appointment", petId: pet.id,
+            petName: pet.name, recordId: a.id,
+            title: a.title + " (missed occurrence)", date: missed,
+            time: a.time, state: "overdue",
+            days: daysBetween(t, missed),
+            label: "Missed occurrence; next " + nextOccurrenceDate(a, t) });
+        }
+        const occ = nextOccurrenceDate(a, t);
+        const s = dueStatus(occ, t, soon);
         if (s.state === "ok") continue;
         items.push({ kind: "appointment", petId: pet.id, petName: pet.name,
-          recordId: a.id, title: a.title, date: a.date, time: a.time,
+          recordId: a.id, title: a.title, date: occ, time: a.time,
           state: s.state, days: s.days,
           label: s.state === "overdue" ? "Appointment date passed" : s.label });
       }
@@ -520,7 +584,8 @@
           title: pet.name, detail: pet.species + (pet.breed ? " · " + pet.breed : "") });
       const scan = (kind, list, titleFn, detailFn) => {
         for (const r of list) {
-          if (match(titleFn(r), detailFn(r), r.notes))
+          if (match(titleFn(r), detailFn(r), r.notes,
+              (r.attachments || []).map((a) => a.name).join(" ")))
             hits.push({ kind, petId: pet.id, petName: pet.name, recordId: r.id,
               title: titleFn(r), detail: detailFn(r) });
         }
@@ -545,7 +610,7 @@
     const t = today || todayStr();
     const lines = [];
     lines.push("PETFORGE EMERGENCY SUMMARY");
-    lines.push("Prepared " + t + " by A.R.J PetForge. Record summary only; not veterinary advice.");
+    lines.push("Prepared " + t + " with PetForge. Record summary only; not veterinary advice.");
     lines.push("");
     lines.push("Pet: " + pet.name + " (" + pet.species +
       (pet.breed ? ", " + pet.breed : "") + ", " + pet.sex + ")");
@@ -594,9 +659,14 @@
      multibyte notes can be under the cap in string characters yet over
      it as a file, and such an export must never be produced silently
      only to be refused on re-import. */
+  const utf8Encoder = typeof TextEncoder !== "undefined"
+    ? new TextEncoder() : null;
   function byteLength(text) {
-    return typeof TextEncoder !== "undefined"
-      ? new TextEncoder().encode(text).length : text.length;
+    return utf8Encoder ? utf8Encoder.encode(text).length : text.length;
+  }
+  function utf8CharBytes(ch) {
+    const c = ch.codePointAt(0);
+    return c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
   }
   /* Exact "UTF-8 bytes over limit?" without encoding the whole text on
      every save: bytes are between the code-unit count and 3x it, so only
@@ -634,10 +704,16 @@
         const list = Array.isArray(pet[kind]) ? pet[kind] : [];
         recordCounts[kind] += list.length;
         totalRecords += list.length;
-        if (kind === "documents") for (const doc of list)
-          if (doc && typeof doc.photo === "string" && doc.photo) {
+        for (const doc of list) if (doc) {
+          if (kind === "documents" && typeof doc.photo === "string" && doc.photo &&
+              !(Array.isArray(doc.attachments) && doc.attachments.length)) {
             photoCount++; photoBytes += doc.photo.length;
           }
+          if (Array.isArray(doc.attachments)) for (const a of doc.attachments)
+            if (a && typeof a.photo === "string" && a.photo) {
+              photoCount++; photoBytes += a.photo.length;
+            }
+        }
       }
     }
     return { petCount: clean.pets.length,
@@ -683,7 +759,11 @@
           rawRecords += p[kind].length;
           for (const r of p[kind]) if (isObj(r)) {
             if (kind === "documents" &&
-                typeof r.photo === "string" && r.photo) rawPhotos++;
+                typeof r.photo === "string" && r.photo &&
+                !(Array.isArray(r.attachments) && r.attachments.some((a) =>
+                  isObj(a) && a.photo === r.photo))) rawPhotos++;
+            if (Array.isArray(r.attachments)) for (const a of r.attachments)
+              if (isObj(a) && typeof a.photo === "string" && a.photo) rawPhotos++;
             if (kind === "medicines" && Array.isArray(r.doseLog))
               rawLogEntries += r.doseLog.length;
             if (kind === "feedings" && Array.isArray(r.log))
@@ -716,9 +796,9 @@
   const ENTITLEMENTS = {
     free: ["pet-profiles", "vaccines", "medicines", "weight", "feeding",
       "appointments", "conditions", "documents", "expenses", "reminders",
-      "search", "backup", "emergency-summary"],
-    pro: ["multi-device-sync", "family-sharing", "vet-pdf-reports",
-      "priority-support"]
+      "search", "backup", "emergency-summary", "vet-pdf-reports",
+      "care-templates", "record-attachments", "calendar-export"],
+    pro: ["multi-device-sync", "family-sharing", "priority-support"]
   };
   function licenseChecksum(body) {
     let sum = 0;
@@ -738,6 +818,504 @@
     if (ENTITLEMENTS.free.includes(feature)) return true;
     return !!(state && state.settings && state.settings.proUnlocked &&
       ENTITLEMENTS.pro.includes(feature));
+  }
+
+  /* Recurring appointment occurrence: first date on/after today.
+     A missed cycle rolls to the next occurrence instead of staying
+     overdue forever; marking done creates the next record (app.js). */
+  function nextOccurrenceDate(appt, today) {
+    const t = today || todayStr();
+    if (!appt || !isDateStr(appt.date)) return appt ? appt.date : t;
+    if (!appt.repeatDays || appt.date >= t) return appt.date;
+    const missed = daysBetween(appt.date, t);
+    const cycles = Math.ceil(missed / appt.repeatDays);
+    return addDays(appt.date, cycles * appt.repeatDays);
+  }
+  function nextRecurringAppointment(appt, today) {
+    if (!appt || !appt.repeatDays) return null;
+    const t = today || todayStr();
+    const base = appt.date > t ? appt.date : t;
+    return sanitizeAppointment(Object.assign({}, appt, {
+      id: uid("apt"), date: addDays(base, appt.repeatDays),
+      status: "scheduled",
+      attachments: (appt.attachments || []).map((a) =>
+        ({ id: uid("att"), name: a.name, photo: a.photo })) }));
+  }
+
+  /* ---------- care templates (free, offline, suggestion only) ----------
+     Species/age reminder presets. These create ordinary appointment
+     reminders to discuss with a veterinarian; they are not a medical
+     schedule and never create a vaccination/medicine record. */
+  const CARE_TEMPLATES = {
+    Dog: [
+      ["annual-check", "Annual health check", 365, "Yearly examination reminder."],
+      ["vaccine-review", "Vaccine review (core and rabies)", 365, "Review which vaccines are due for age, lifestyle, and region."],
+      ["dental-check", "Dental check", 365, "Teeth and gum check reminder."],
+      ["weight-check", "Weight check", 90, "Weigh-in reminder to keep the trend current."],
+      ["parasite-review", "Parasite prevention review", 90, "Review prevention plan with your veterinarian."]],
+    Cat: [
+      ["annual-check", "Annual health check", 365, "Yearly examination reminder."],
+      ["vaccine-review", "Vaccine review (core and rabies)", 365, "Review which vaccines are due for age, lifestyle, and region."],
+      ["dental-check", "Dental check", 365, "Teeth and gum check reminder."],
+      ["weight-check", "Weight check", 90, "Weigh-in reminder to keep the trend current."],
+      ["parasite-review", "Parasite prevention review", 90, "Review prevention plan with your veterinarian."]],
+    Bird: [
+      ["annual-check", "Annual avian health check", 365, "Yearly examination with a bird-experienced veterinarian."],
+      ["weight-check", "Weight check", 30, "Regular weigh-in reminder."],
+      ["diet-review", "Diet and enrichment review", 180, "Review food, light, and enrichment."]],
+    Rabbit: [
+      ["annual-check", "Annual health check", 365, "Yearly examination reminder."],
+      ["dental-check", "Dental check", 180, "Teeth check reminder."],
+      ["vaccine-review", "Vaccine review", 365, "Review vaccines recommended in your region."],
+      ["weight-check", "Weight check", 90, "Weigh-in reminder."]],
+    Fish: [
+      ["water-review", "Water quality review", 30, "Check water parameters and filter maintenance."],
+      ["health-review", "Fish health review", 90, "Observe appetite, fins, and behaviour; note changes."]],
+    Reptile: [
+      ["annual-check", "Annual health check", 365, "Yearly examination reminder."],
+      ["habitat-review", "Habitat review (heat, light, humidity)", 90, "Check enclosure conditions."],
+      ["weight-check", "Weight check", 90, "Weigh-in reminder."]],
+    "Small mammal": [
+      ["annual-check", "Annual health check", 365, "Yearly examination reminder."],
+      ["dental-check", "Dental check", 180, "Teeth check reminder."],
+      ["weight-check", "Weight check", 60, "Weigh-in reminder."]],
+    Horse: [
+      ["annual-check", "Annual health check", 365, "Yearly examination reminder."],
+      ["vaccine-review", "Vaccine review", 365, "Review which vaccines are due in your region."],
+      ["dental-check", "Dental check", 365, "Teeth check reminder."],
+      ["hoof-review", "Hoof care review", 56, "Farrier visit reminder."],
+      ["parasite-review", "Parasite prevention review", 90, "Review prevention plan with your veterinarian."]],
+    Other: [
+      ["annual-check", "Annual health check", 365, "Yearly examination reminder."],
+      ["weight-check", "Weight check", 90, "Weigh-in reminder."]]
+  };
+  function ageStage(pet, today) {
+    const days = pet && pet.birthDate ? daysBetween(pet.birthDate, today) : null;
+    if (days === null || days < 0) return "unknown";
+    if (days < 365) return "young";
+    const seniorYears = pet.species === "Cat" ? 10 : pet.species === "Dog" ? 7 :
+      pet.species === "Horse" ? 15 : 8;
+    return days >= seniorYears * 365 ? "senior" : "adult";
+  }
+  function careTemplates(pet, today) {
+    const t = today || todayStr();
+    const stage = ageStage(pet, t);
+    const list = (CARE_TEMPLATES[pet && pet.species] || CARE_TEMPLATES.Other)
+      .map(([id, title, everyDays, note]) => {
+        // Young and senior pets are suggested sooner; still only a
+        // reminder the owner confirms with their veterinarian.
+        const firstIn = stage === "young" ? 14 : stage === "senior" ? 30 : 60;
+        const dueDate = addDays(t, Math.min(firstIn, everyDays));
+        const planned = (pet.appointments || []).some((a) =>
+          a.status === "scheduled" && a.title === title);
+        return { id, title, everyDays, note, dueDate, stage, planned };
+      });
+    if (stage === "young")
+      list.unshift({ id: "young-first-check", title: "Young pet first check",
+        everyDays: 30, note: "Early-life check and vaccine plan review.",
+        dueDate: addDays(t, 14), stage,
+        planned: (pet.appointments || []).some((a) => a.status === "scheduled" &&
+          a.title === "Young pet first check") });
+    if (stage === "senior")
+      list.unshift({ id: "senior-check", title: "Senior health check",
+        everyDays: 180, note: "Senior screening discussion reminder.",
+        dueDate: addDays(t, 30), stage,
+        planned: (pet.appointments || []).some((a) => a.status === "scheduled" &&
+          a.title === "Senior health check") });
+    return list.slice(0, 8);
+  }
+  function buildTemplateAppointment(pet, templateId, today) {
+    const tpl = careTemplates(pet, today).find((x) => x.id === templateId);
+    if (!tpl || tpl.planned) return null;
+    if ((pet.appointments || []).length >= LIMITS.recordsPerPet) return null;
+    return sanitizeAppointment({ id: uid("apt"), title: tpl.title,
+      date: tpl.dueDate, time: "", clinic: pet.vetName || "",
+      reason: tpl.note + " Suggested by a PetForge care template; " +
+        "confirm timing with your veterinarian. Repeats about every " +
+        tpl.everyDays + " days.", status: "scheduled",
+      repeatDays: tpl.everyDays, notes: "",
+      attachments: [] });
+  }
+
+  /* ---------- calendar (.ics) export ---------- */
+  function icsEscape(v) {
+    return String(v == null ? "" : v).replace(/\\/g, "\\\\")
+      .replace(/;/g, "\\;").replace(/,/g, "\\,")
+      .replace(/\r\n|\r|\n/g, "\\n");
+  }
+  /* Fold to <=75 octets per RFC 5545 without splitting a UTF-8
+     sequence or a surrogate pair (local-language names stay intact). */
+  function icsFold(line) {
+    const out = []; let cur = "", bytes = 0;
+    for (const ch of String(line)) {
+      const n = utf8CharBytes(ch);
+      const limit = out.length ? 74 : 75; // continuation lines start with a space
+      if (bytes + n > limit && cur) { out.push(cur); cur = ch; bytes = n; }
+      else { cur += ch; bytes += n; }
+    }
+    out.push(cur);
+    return out.map((l, i) => (i ? " " + l : l)).join("\r\n");
+  }
+  function icsDate(dateStr) { return dateStr.replace(/-/g, ""); }
+  /* Length-prefixed UID parts: pet "a-b"+record "c" must not collide
+     with pet "a"+record "b-c", or a calendar would update/delete the
+     wrong event. */
+  function icsUid(parts) {
+    return parts.map((x) => String(x).length + "." + x).join(".") +
+      "@petforge";
+  }
+  function buildIcs(pets, options) {
+    const opts = options || {};
+    const now = opts.now || new Date();
+    const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+    const cap = Math.min(2000, Math.max(1, opts.cap || 2000));
+    const events = [];
+    for (const pet of Array.isArray(pets) ? pets : []) {
+      for (const a of pet.appointments || []) {
+        if (a.status !== "scheduled" || !isDateStr(a.date) || a.date > "9998-12-31") continue;
+        const timed = isTimeStr(a.time);
+        let endDate = a.date, endTime = "";
+        if (timed) {
+          const mins = (+a.time.slice(0, 2)) * 60 + (+a.time.slice(3, 5)) + 60;
+          if (mins >= 1440) { endDate = addDays(a.date, 1); endTime = "00:" + a.time.slice(3, 5); }
+          else endTime = String(Math.floor(mins / 60)).padStart(2, "0") + ":" +
+            String(mins % 60).padStart(2, "0");
+        } else endDate = addDays(a.date, 1);
+        events.push({ sort: a.date + (a.time || ""), lines: [
+          "BEGIN:VEVENT",
+          "UID:" + icsUid([pet.id, a.id]),
+          "DTSTAMP:" + stamp,
+          timed ? "DTSTART:" + icsDate(a.date) + "T" + a.time.replace(":", "") + "00"
+                : "DTSTART;VALUE=DATE:" + icsDate(a.date),
+          timed ? "DTEND:" + icsDate(endDate) + "T" + endTime.replace(":", "") + "00"
+                : "DTEND;VALUE=DATE:" + icsDate(endDate),
+          a.repeatDays ? "RRULE:FREQ=DAILY;INTERVAL=" + a.repeatDays : "",
+          "SUMMARY:" + icsEscape(pet.name + ": " + a.title),
+          a.clinic ? "LOCATION:" + icsEscape(a.clinic) : "",
+          "DESCRIPTION:" + icsEscape([a.reason, a.notes,
+            "Recorded in PetForge. Confirm with your veterinarian."]
+            .filter(Boolean).join("\n")),
+          "BEGIN:VALARM", "ACTION:DISPLAY",
+          "DESCRIPTION:" + icsEscape(pet.name + ": " + a.title),
+          "TRIGGER:-P1D", "END:VALARM", "END:VEVENT"] });
+      }
+      for (const v of pet.vaccines || []) {
+        if (!isDateStr(v.nextDue) || v.nextDue > "9998-12-31") continue;
+        events.push({ sort: v.nextDue, lines: [
+          "BEGIN:VEVENT",
+          "UID:" + icsUid([pet.id, v.id, "due"]),
+          "DTSTAMP:" + stamp,
+          "DTSTART;VALUE=DATE:" + icsDate(v.nextDue),
+          "DTEND;VALUE=DATE:" + icsDate(addDays(v.nextDue, 1)),
+          "SUMMARY:" + icsEscape(pet.name + ": " + v.name + " vaccine due"),
+          v.clinic ? "LOCATION:" + icsEscape(v.clinic) : "",
+          "DESCRIPTION:" + icsEscape("Vaccination due date recorded in " +
+            "PetForge. Confirm the schedule with your veterinarian."),
+          "BEGIN:VALARM", "ACTION:DISPLAY",
+          "DESCRIPTION:" + icsEscape(pet.name + ": " + v.name + " vaccine due"),
+          "TRIGGER:-P7D", "END:VALARM", "END:VEVENT"] });
+      }
+    }
+    events.sort((x, y) => x.sort < y.sort ? -1 : x.sort > y.sort ? 1 : 0);
+    // Keep the newest events; only older ones are left out.
+    const kept = events.slice(Math.max(0, events.length - cap));
+    const lines = ["BEGIN:VCALENDAR", "VERSION:2.0",
+      "PRODID:-//A.R.J//PetForge//EN", "CALSCALE:GREGORIAN",
+      "X-WR-CALNAME:PetForge"];
+    for (const e of kept) lines.push.apply(lines, e.lines.filter(Boolean));
+    lines.push("END:VCALENDAR");
+    return { text: lines.map(icsFold).join("\r\n") + "\r\n",
+      count: kept.length, truncated: events.length - kept.length };
+  }
+
+  /* ---------- vet-ready full-record PDF (free, generated on device) ----------
+     A small dependency-free PDF 1.4 writer. Text uses the standard
+     Helvetica WinAnsi encoding; characters outside it (for example
+     right-to-left scripts) are replaced and counted, never silently
+     mangled, and the exact text stays in the app/backup/.ics. JPEG
+     attachments (what the in-app camera/photo reduction produces) are
+     embedded; other image types are listed by name. */
+  const PDF_REPLACEMENTS = { "\u2014": "-", "\u2013": "-", "\u2018": "'",
+    "\u2019": "'", "\u201C": '"', "\u201D": '"', "\u2022": "-",
+    "\u2026": "...", "\u2192": "->", "\u00D7": "x", "\u2265": ">=",
+    "\u2264": "<=", "\u00B7": "-", "\u2212": "-", "\t": "  " };
+  function pdfSafeText(v, counter) {
+    let out = "";
+    for (const ch of String(v == null ? "" : v)) {
+      if (PDF_REPLACEMENTS[ch] !== undefined) { out += PDF_REPLACEMENTS[ch]; continue; }
+      const code = ch.codePointAt(0);
+      if (code === 10) { out += "\n"; continue; }
+      if (code >= 32 && code <= 126 || code >= 160 && code <= 255) out += ch;
+      else { out += "?"; if (counter) counter.replaced++; }
+    }
+    return out;
+  }
+  function pdfEscape(v, counter) {
+    return pdfSafeText(v, counter).replace(/\\/g, "\\\\")
+      .replace(/\(/g, "\\(").replace(/\)/g, "\\)")
+      .replace(/\r/g, " ");
+  }
+  function wrapPdfLine(text, maxChars) {
+    const out = [];
+    for (const para of String(text).split("\n")) {
+      let line = "";
+      for (let word of para.split(/\s+/).filter(Boolean)) {
+        while (word.length > maxChars) {
+          if (line) { out.push(line); line = ""; }
+          out.push(word.slice(0, maxChars)); word = word.slice(maxChars);
+        }
+        if (!line) line = word;
+        else if (line.length + 1 + word.length <= maxChars) line += " " + word;
+        else { out.push(line); line = word; }
+      }
+      out.push(line);
+    }
+    return out.length ? out : [""];
+  }
+  function base64ToBinary(b64) {
+    if (typeof atob === "function") return atob(b64);
+    return Buffer.from(b64, "base64").toString("binary");
+  }
+  function binaryToBase64(bin) {
+    if (typeof btoa === "function") {
+      let out = "";
+      // Chunk size must be a multiple of 3: btoa pads a partial
+      // group with "=", and padding mid-string makes decoders
+      // (Android included) truncate the file at that point.
+      for (let i = 0; i < bin.length; i += 32766)
+        out += btoa(bin.slice(i, i + 32766));
+      return out;
+    }
+    return Buffer.from(bin, "binary").toString("base64");
+  }
+  /* JPEG dimensions from SOF markers; corrupt data returns null so a
+     bad attachment is listed, never embedded as a broken image. */
+  function jpegInfo(dataUrl) {
+    const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || "");
+    if (!m) return null;
+    let bin;
+    try { bin = base64ToBinary(m[1]); } catch (e) { return null; }
+    if (bin.length < 4 || bin.charCodeAt(0) !== 0xFF || bin.charCodeAt(1) !== 0xD8)
+      return null;
+    let i = 2;
+    while (i + 9 < bin.length) {
+      if (bin.charCodeAt(i) !== 0xFF) return null;
+      const marker = bin.charCodeAt(i + 1);
+      if (marker === 0xD9 || marker === 0xDA) break;
+      const len = (bin.charCodeAt(i + 2) << 8) | bin.charCodeAt(i + 3);
+      if (len < 2 || i + 2 + len > bin.length) return null;
+      if (marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 &&
+          marker !== 0xC8 && marker !== 0xCC) {
+        const height = (bin.charCodeAt(i + 5) << 8) | bin.charCodeAt(i + 6);
+        const width = (bin.charCodeAt(i + 7) << 8) | bin.charCodeAt(i + 8);
+        const components = bin.charCodeAt(i + 9);
+        if (!width || !height || width > 20000 || height > 20000) return null;
+        return { width, height, components: components || 3, binary: bin };
+      }
+      i += 2 + len;
+    }
+    return null;
+  }
+  function optsNowTime() { const n = new Date();
+    return String(n.getHours()).padStart(2, "0") + ":" +
+      String(n.getMinutes()).padStart(2, "0"); }
+  function vetRecordLines(pet, today, settings, nowTime) {
+    const t = today || todayStr();
+    const unit = settings && settings.weightUnit === "lb" ? "lb" : "kg";
+    const currency = settings && /^[A-Z]{3}$/.test(settings.currency || "")
+      ? settings.currency : "USD";
+    const sections = [];
+    const add = (title, lines) => sections.push({ title,
+      lines: lines.length ? lines : ["None recorded."] });
+    const ws = weightStats(pet);
+    add("Profile", [
+      "Name: " + pet.name,
+      "Species: " + pet.species + (pet.breed ? " / " + pet.breed : "") +
+        " / " + pet.sex,
+      pet.birthDate ? "Born: " + pet.birthDate + " (" + ageText(pet.birthDate, t) + ")" : "Born: not recorded",
+      pet.adoptionDate ? "Adopted: " + pet.adoptionDate : "",
+      pet.color ? "Color / markings: " + pet.color : "",
+      "Microchip: " + (pet.microchip || "not recorded"),
+      "Neutered / spayed: " + (pet.neutered ? "Yes" : "No / not recorded"),
+      ws ? "Latest weight: " + formatWeight(ws.latest.kg, unit) + " on " + ws.latest.date : "Latest weight: not recorded",
+      pet.vetName || pet.vetPhone ? "Veterinarian: " +
+        [pet.vetName, pet.vetPhone].filter(Boolean).join(" / ") : "",
+      pet.emergencyContact ? "Emergency contact: " + pet.emergencyContact : "",
+      pet.notes ? "Notes: " + pet.notes : ""
+    ].filter(Boolean));
+    const attNote = (r) => r.attachments && r.attachments.length
+      ? " [Attachments: " + r.attachments.map((a) => a.name).join(", ") + "]" : "";
+    add("Allergies and conditions", pet.conditions.map((c) =>
+      "- " + (c.type === "allergy" ? "ALLERGY" : "Condition") + ": " + c.name +
+      " (" + c.severity + ")" + (c.since ? ", since " + c.since : "") +
+      (c.notes ? " - " + c.notes : "") + attNote(c)));
+    add("Medicines", pet.medicines.map((m) => {
+      const adh = adherence(m, t, 30, isTimeStr(nowTime) ? nowTime : optsNowTime());
+      const left = stockDaysLeft(m);
+      return "- " + m.name + (m.dose ? " " + m.dose : "") + ", " +
+        m.times.join(", ") + (m.everyDays > 1 ? ", every " + m.everyDays + " days" : ", daily") +
+        ", from " + (m.startDate || "start date not recorded") + (m.endDate ? " to " + m.endDate : "") +
+        (m.active ? "" : " (paused)") +
+        (adh.percent !== null ? ", adherence 30 days " + adh.percent + "% (" + adh.given + "/" + adh.scheduled + ")" : "") +
+        (left !== null ? ", supply about " + left + " days" : "") +
+        (m.notes ? " - " + m.notes : "") + attNote(m);
+    }));
+    add("Vaccinations", pet.vaccines.slice().sort((a, b) =>
+      (a.dateGiven || "") < (b.dateGiven || "") ? -1 : 1).map((v) =>
+      "- " + v.name + ": given " + (v.dateGiven || "not recorded") +
+      ", next due " + (v.nextDue || "not recorded") +
+      (v.clinic ? ", " + v.clinic : "") + (v.batch ? ", batch " + v.batch : "") +
+      (v.notes ? " - " + v.notes : "") + attNote(v)));
+    add("Weight history", sortedWeights(pet).map((w) =>
+      "- " + w.date + ": " + formatWeight(w.kg, unit) +
+      (w.notes ? " - " + w.notes : "") + attNote(w)));
+    add("Food and feeding", pet.feedings.map((f) =>
+      "- " + f.food + (f.amount ? ", " + f.amount : "") +
+      (f.times.length ? ", meals " + f.times.join(", ") : "") +
+      (f.notes ? " - " + f.notes : "") + attNote(f)));
+    add("Appointments", pet.appointments.slice().sort((a, b) =>
+      a.date < b.date ? -1 : 1).map((a) =>
+      "- " + a.date + (a.time ? " " + a.time : "") + " " + a.title +
+      " (" + a.status + ")" + (a.clinic ? ", " + a.clinic : "") +
+      (a.reason ? " - " + a.reason : "") + (a.notes ? " - " + a.notes : "") +
+      attNote(a)));
+    add("Documents", pet.documents.map((d) =>
+      "- " + d.title + " (" + d.type + (d.date ? ", " + d.date : "") + ")" +
+      (d.notes ? " - " + d.notes : "") + attNote(d)));
+    const sum = expenseSummary(pet, t);
+    add("Expenses", ["Total: " + formatMoney(sum.total, currency) +
+      " (" + sum.count + " entries); this year " +
+      formatMoney(sum.yearTotal, currency) + "."].concat(
+      pet.expenses.slice().sort((a, b) => a.date < b.date ? -1 : 1).map((e) =>
+        "- " + e.date + " " + formatMoney(e.amount, currency) + " " +
+        e.category + (e.description ? " - " + e.description : "") +
+        (e.notes ? " - " + e.notes : "") + attNote(e))));
+    return sections;
+  }
+  function buildVetPdf(pet, options) {
+    const opts = options || {};
+    const today = opts.today || todayStr();
+    const counter = { replaced: 0 };
+    const sections = vetRecordLines(pet, today, opts.settings, opts.nowTime);
+    // Collect embeddable JPEGs: pet photo first, then attachments,
+    // bounded so a huge library cannot make an unusable file.
+    const images = []; const skippedImages = [];
+    const consider = (label, photo) => {
+      if (!photo) return;
+      const info = jpegInfo(photo);
+      if (info && images.length < 12) images.push({ label, info });
+      else skippedImages.push(label);
+    };
+    consider(pet.name + " photo", pet.photo);
+    for (const kind of RECORD_KINDS) for (const r of pet[kind] || [])
+      for (const a of r.attachments || []) consider(a.name, a.photo);
+    // Lay out pages: each entry is a content-stream string builder.
+    const W = 595, H = 842, M = 48, lineH = 15;
+    const pages = []; let ops = [], y = 0;
+    const newPage = () => { pages.push(ops); ops = []; y = H - M - 28; };
+    const ensure = (need) => { if (y - need < M + 24) newPage(); };
+    const text = (str, size, bold, dy) => {
+      ensure(lineH);
+      ops.push("BT /" + (bold ? "F2" : "F1") + " " + size +
+        " Tf 0.08 0.08 0.10 rg " + M + " " + y.toFixed(1) +
+        " Td (" + pdfEscape(str, counter) + ") Tj ET");
+      y -= (dy || lineH);
+    };
+    // Header on first page (drawn in page 1 ops before newPage flush).
+    ops.push("0.08 0.08 0.10 rg 0 " + (H - 92) + " " + W + " 92 re f");
+    ops.push("0.83 0.69 0.22 rg 0 " + (H - 98) + " " + W + " 6 re f");
+    ops.push("BT /F2 22 Tf 0.96 0.84 0.43 rg " + M + " " + (H - 52) +
+      " Td (PetForge vet record) Tj ET");
+    ops.push("BT /F1 12 Tf 0.95 0.90 0.76 rg " + M + " " + (H - 74) +
+      " Td (" + pdfEscape((pet.name.length > 36 ? pet.name.slice(0, 36) + "..." : pet.name) + " - prepared " + today +
+        " - record summary only, not veterinary advice", counter) + ") Tj ET");
+    y = H - 132;
+    for (const section of sections) {
+      ensure(34);
+      y -= 8;
+      text(section.title, 14, true, 20);
+      for (const raw of section.lines)
+        for (const line of wrapPdfLine(pdfSafeText(raw, counter), 88))
+          text(line, 10.5, false, lineH);
+    }
+    if (skippedImages.length) {
+      ensure(34); y -= 8;
+      text("Attachments listed but not embedded", 14, true, 20);
+      for (const label of skippedImages.slice(0, 100))
+        for (const line of wrapPdfLine(pdfSafeText(
+          "- " + label + " (open it in PetForge or the backup file)", counter), 88))
+          text(line, 10.5, false, lineH);
+      if (skippedImages.length > 100)
+        text("- and " + (skippedImages.length - 100) + " more.", 10.5, false, lineH);
+    }
+    // Image pages are appended as special page objects below.
+    pages.push(ops);
+    const totalPages = pages.length + images.length;
+    // Assemble objects with byte-exact xref (latin-1 string = bytes).
+    const objects = [];
+    const addObj = (body) => { objects.push(body); return objects.length; };
+    const catalogId = 1, pagesId = 2, fontId = 3, boldId = 4;
+    objects[catalogId - 1] = "<< /Type /Catalog /Pages 2 0 R >>";
+    objects[fontId - 1] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+    objects[boldId - 1] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
+    const pageIds = [];
+    const footer = (n) => "BT /F1 9 Tf 0.35 0.32 0.25 rg " + M + " 30 Td (" +
+      pdfEscape("PetForge - " + (pet.name.length > 36 ? pet.name.slice(0, 36) + "..." : pet.name) + " - page " + n + " of " +
+        totalPages + " - (c) A.R.J", counter) + ") Tj ET";
+    pages.forEach((pageOps, idx) => {
+      const stream = pageOps.concat([footer(idx + 1)]).join("\n");
+      const contentId = addObj("<< /Length " + stream.length +
+        " >>\nstream\n" + stream + "\nendstream");
+      pageIds.push(addObj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " +
+        W + " " + H + "] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> " +
+        "/Contents " + contentId + " 0 R >>"));
+    });
+    images.forEach((img, idx) => {
+      const colorSpace = img.info.components === 1 ? "/DeviceGray" :
+        img.info.components === 4 ? "/DeviceCMYK" : "/DeviceRGB";
+      const imageId = addObj("<< /Type /XObject /Subtype /Image /Width " +
+        img.info.width + " /Height " + img.info.height + " /ColorSpace " +
+        colorSpace + " /BitsPerComponent 8 /Filter /DCTDecode /Length " +
+        img.info.binary.length + " >>\nstream\n" + img.info.binary +
+        "\nendstream");
+      const maxW = W - 2 * M, maxH = H - 190;
+      const scale = Math.min(maxW / img.info.width, maxH / img.info.height);
+      const dw = Math.max(1, img.info.width * scale);
+      const dh = Math.max(1, img.info.height * scale);
+      const stream = [
+        "BT /F2 14 Tf 0.08 0.08 0.10 rg " + M + " " + (H - 64) + " Td (" +
+          pdfEscape(img.label, counter) + ") Tj ET",
+        "q " + dw.toFixed(1) + " 0 0 " + dh.toFixed(1) + " " + M + " " +
+          (H - 84 - dh).toFixed(1) + " cm /Im" + idx + " Do Q",
+        footer(pages.length + idx + 1)].join("\n");
+      const contentId = addObj("<< /Length " + stream.length +
+        " >>\nstream\n" + stream + "\nendstream");
+      pageIds.push(addObj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " +
+        W + " " + H + "] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> " +
+        "/XObject << /Im" + idx + " " + imageId + " 0 R >> >> " +
+        "/Contents " + contentId + " 0 R >>"));
+    });
+    objects[pagesId - 1] = "<< /Type /Pages /Kids [" +
+      pageIds.map((id) => id + " 0 R").join(" ") + "] /Count " +
+      pageIds.length + " >>";
+    const infoId = addObj("<< /Title (" + pdfEscape(
+      "PetForge vet record - " + pet.name, counter) +
+      ") /Author (A.R.J) /Creator (PetForge) >>");
+    let pdf = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
+    const offsets = [0];
+    objects.forEach((body, i) => {
+      offsets[i + 1] = pdf.length;
+      pdf += (i + 1) + " 0 obj\n" + body + "\nendobj\n";
+    });
+    const xrefAt = pdf.length;
+    pdf += "xref\n0 " + (objects.length + 1) + "\n0000000000 65535 f \n";
+    for (let i = 1; i <= objects.length; i++)
+      pdf += String(offsets[i]).padStart(10, "0") + " 00000 n \n";
+    pdf += "trailer\n<< /Size " + (objects.length + 1) + " /Root 1 0 R " +
+      "/Info " + infoId + " 0 R >>\nstartxref\n" + xrefAt + "\n%%EOF\n";
+    return { base64: binaryToBase64(pdf), byteLength: pdf.length,
+      pages: totalPages, embeddedImages: images.length,
+      skippedImages: skippedImages.length, replacedChars: counter.replaced };
   }
 
   /* ---------- sample data (only when the user asks for it) ---------- */
@@ -812,12 +1390,16 @@
     ENTITLEMENTS, escapeHtml, uid, isDateStr, parseDate, formatDate, todayStr,
     addDays, daysBetween, isTimeStr, ageText, dueStatus, safePhoto,
     droppedPhotoCount, photoDimensionsOk, createConcurrencyLimiter,
-    sanitizePet, sanitizeState, emptyState, defaultSettings,
+    sanitizePet, sanitizeRecord, sanitizeState, emptyState, defaultSettings,
     medicineDueOn, doseStatus, setDose, adherence, stockDaysLeft,
     collectReminders, dosesForDay, sortedWeights, weightStats,
     kgToLb, lbToKg, formatWeight, expenseSummary, formatMoney,
     searchAll, emergencySummary, exportBackup, importBackup, stateSummary, roundMoney,
-    byteLength, exceedsByteLimit, backupByteLength,
+    byteLength, exceedsByteLimit, backupByteLength, attachmentCount,
+    sanitizeAttachments, CARE_TEMPLATES, ageStage, careTemplates,
+    buildTemplateAppointment, buildIcs, icsEscape, icsFold, icsUid,
+    nextOccurrenceDate, nextRecurringAppointment, binaryToBase64,
+    vetRecordLines, buildVetPdf, jpegInfo, pdfSafeText,
     validateLicenseKey, licenseChecksum, hasEntitlement, sampleState };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.PetForgeCore = api;

@@ -17,11 +17,11 @@ advice for vaccination schedules, medicines, doses, and diet.
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.1.3 (2026-12-26)
+**Current version:** 1.2.0 (2026-12-27)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/petforge/releases) (tag `v1.1.3`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/petforge/releases) (tag `v1.2.0`)
 
-Version 1.1.3 is a native Android release by A.R.J. Download `PetForge-1.1.3-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.2.0 is a native Android release. Download `PetForge-1.2.0-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 ### Verify before installing
 
@@ -53,8 +53,8 @@ Back inside PetForge works immediately: it closes the open panel, sheet, or view
 - **Vet appointments** — title, date, time, clinic, reason, and status.
 - **Allergies and conditions** — type, severity, and notes; allergies are
   highlighted on the profile and in the emergency summary.
-- **Documents and notes** — certificates, insurance, lab results, with an
-  optional photo.
+- **Documents and notes** — certificates, insurance, lab results, with
+  scanned/photo attachments.
 - **Expenses** — by category, with this-month, this-year, and all-time totals
   in your chosen currency.
 - **Reminders** — overdue, due today, and coming up, across all pets, with a
@@ -62,14 +62,31 @@ Back inside PetForge works immediately: it closes the open panel, sheet, or view
 - **Search** — across every pet and record.
 - **Emergency summary** — copy, download, or print a one-page summary for a
   pet sitter, boarding kennel, or emergency clinic.
+- **Vet record PDF (free)** — one tap on a pet or the Emergency view exports
+  the full record as a real PDF generated on the device: profile and
+  microchip, allergies and conditions, medicines with adherence, vaccinations,
+  weight history, feeding, appointments, documents, and expenses, with JPEG
+  attachments embedded (up to 12; others are listed by name). On Android it
+  uses the native save/share path and reports cancel or failure plainly.
+- **Care plan templates (free)** — species and age (young, adult, senior)
+  reminder suggestions on each pet's Overview. Adding one creates a normal
+  appointment reminder to discuss with your veterinarian; it is not a medical
+  schedule and never creates a vaccination or medicine record.
+- **Record attachments (free)** — up to 3 scanned/photo attachments on every
+  record (90 per pet), reduced automatically, searchable by name, and
+  included in backups. Older document photos migrate automatically.
+- **Calendar export (free)** — scheduled appointments and vaccination due
+  dates as a standard `.ics` file with reminders, for one pet or all pets
+  (Settings), generated on the device.
 - **Backup** — export and import one validated JSON backup file, with an
   import preview, an automatic on-device backup before replacing data, and
   undo after import, sample load, delete-all, and record or pet deletion.
 - **Guide** — a complete user guide inside the app and in `GUIDE.md`.
 - **PetForge Pro** — entitlement and license-key architecture is built in.
   The free version is complete for record keeping. Pro is planned to add
-  multi-device sync, family sharing, vet-ready PDF reports, and priority
-  support through official A.R.J channels. No Pro checkout is configured;
+  multi-device sync, family sharing, and priority support through official
+  A.R.J channels. The vet record PDF, care templates, attachments, and
+  calendar export are free, with no paywall. No Pro checkout is configured;
   this build contains no payment processing and never asks for card details.
   To support A.R.J, use the coffee (donate) icon in the app or the official
   donate page: https://arj-donate.pages.dev.
@@ -80,8 +97,9 @@ Back inside PetForge works immediately: it closes the open panel, sheet, or view
   `.github/workflows/android.yml` (Capacitor), or locally with
   `cd mobile && npm ci && npm run stage && npx cap add android &&
   npx cap sync android`, then build in Android Studio or with Gradle.
-  The debug APK is installable directly; a
-  release build requires your own signing key.
+  The workflow builds the release APK, signs it with the A.R.J Android
+  release key from CI secrets (failing rather than publishing unsigned),
+  and publishes SHA256SUMS beside it.
 - **Windows:** build the NSIS installer and portable executable with
   `.github/workflows/windows.yml` (Electron + electron-builder), or locally:
 

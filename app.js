@@ -635,8 +635,12 @@
     ["conditions", "Health"], ["documents", "Documents"], ["expenses", "Expenses"]
   ];
   function recordRow(pet, kind, title, detail, chipHtml, recordId) {
+    const rec = (pet[kind] || []).find((r) => r.id === recordId);
+    const att = rec && rec.attachments ? rec.attachments.length : 0;
     return '<div class="row"><div class="grow"><div class="title">' + esc(title) +
-      '</div><div class="detail">' + esc(detail) + "</div></div>" + (chipHtml || "") +
+      '</div><div class="detail">' + esc(detail) + "</div></div>" +
+      (att ? '<span class="chip" aria-label="' + att + ' attachment(s)">📎 ' + att + "</span>" : "") +
+      (chipHtml || "") +
       '<button type="button" class="ghost-btn" data-action="edit-record" data-kind="' +
       kind + '" data-pet="' + pet.id + '" data-record="' + recordId + '">Edit</button></div>';
   }
@@ -702,6 +706,8 @@
       '<p class="btn-row mt12">' +
       '<button type="button" class="ghost-btn" data-action="edit-pet" data-pet="' + pet.id + '">Edit profile</button>' +
       '<button type="button" class="ghost-btn" data-action="nav" data-view="emergency">Emergency summary</button>' +
+      '<button type="button" class="primary-btn" data-action="export-pdf" data-pet="' + pet.id + '">Vet record PDF (free)</button>' +
+      '<button type="button" class="ghost-btn" data-action="export-ics" data-pet="' + pet.id + '">Calendar (.ics)</button>' +
       "</p></div></div>";
     html += '<div class="tabs" role="tablist" aria-label="' + esc(pet.name) + ' records">' +
       TABS.map(([id, label]) =>
@@ -734,6 +740,22 @@
         html += '<div class="section-title"><h2>Reminders for ' + esc(pet.name) + "</h2></div>" +
           reminders.slice(0, 50).map(reminderRow).join("") +
           cappedNote(reminders.length, 50);
+      const templates = C.careTemplates(pet, today);
+      html += '<div class="section-title"><h2>Care plan templates (free)</h2></div>' +
+        '<p class="muted">Species and age reminder suggestions for ' + esc(pet.name) +
+        '. Adding one creates a normal appointment reminder to discuss with your ' +
+        'veterinarian; it is not a medical schedule. Works fully offline.</p>' +
+        templates.map((tpl) =>
+          '<div class="row"><div class="grow"><div class="title">' + esc(tpl.title) +
+          '</div><div class="detail">' + esc(tpl.note) + " Suggested date " +
+          esc(tpl.dueDate) + ", about every " + tpl.everyDays + " days.</div></div>" +
+          (tpl.planned ? '<span class="chip ok">Planned</span>'
+            : '<button type="button" class="ghost-btn" data-action="template-add" data-pet="' +
+              pet.id + '" data-template="' + tpl.id + '">Add reminder</button>') +
+          "</div>").join("") +
+        (templates.some((tpl) => !tpl.planned)
+          ? '<p><button type="button" class="ghost-btn" data-action="template-add-all" data-pet="' +
+            pet.id + '">Add all suggested reminders</button></p>' : "");
       html += "<br>" + disclaimerHtml();
     } else if (tab === "vaccines") {
       html += addRecordBtn("vaccines", "Vaccinations");
@@ -756,7 +778,7 @@
         const left = C.stockDaysLeft(m);
         const detail = (m.dose ? m.dose + " · " : "") + m.times.join(", ") +
           (m.everyDays > 1 ? " · every " + m.everyDays + " days" : " · daily") +
-          " · from " + m.startDate + (m.endDate ? " to " + m.endDate : "") +
+          " · from " + (m.startDate || "start date not recorded") + (m.endDate ? " to " + m.endDate : "") +
           (m.active ? "" : " · Paused") +
           (adh.percent !== null ? " · Adherence (30 days): " + adh.percent + "% (" +
             adh.given + "/" + adh.scheduled + ")" : "") +
@@ -801,10 +823,13 @@
       html += addRecordBtn("appointments", "Vet appointments");
       const list = pet.appointments.slice().sort((a, b) => a.date < b.date ? 1 : -1);
       html += list.length ? list.slice(0, 200).map((a) => recordRow(pet, "appointments", a.title,
-        a.date + (a.time ? " at " + a.time : "") + (a.clinic ? " · " + a.clinic : "") +
+        a.date + (a.time ? " at " + a.time : "") +
+        (a.repeatDays ? " · repeats every " + a.repeatDays + " days" : "") +
+        (a.clinic ? " · " + a.clinic : "") +
         (a.reason ? " · " + a.reason : "") + (a.notes ? " · " + a.notes : ""),
         a.status === "scheduled"
-          ? statusChip(C.dueStatus(a.date, today, state.settings.reminderSoonDays))
+          ? statusChip(C.dueStatus(C.nextOccurrenceDate(a, today), today,
+              state.settings.reminderSoonDays))
           : '<span class="chip">' + esc(a.status) + "</span>", a.id)).join("")
         : '<p class="muted">No appointments yet.</p>';
     } else if (tab === "conditions") {
@@ -817,11 +842,12 @@
     } else if (tab === "documents") {
       html += addRecordBtn("documents", "Documents and notes");
       html += pet.documents.length ? pet.documents.slice(0, 200).map((doc) =>
-        '<div class="row">' + (doc.photo
-          ? '<img loading="lazy" decoding="async" src="' + doc.photo + '" alt="" class="doc-thumb">'
+        '<div class="row">' + (doc.attachments && doc.attachments.length
+          ? '<img loading="lazy" decoding="async" src="' + doc.attachments[0].photo + '" alt="" class="doc-thumb">'
           : '<span aria-hidden="true" class="doc-icon">🗂️</span>') +
         '<div class="grow"><div class="title">' + esc(doc.title) + '</div><div class="detail">' +
         esc(doc.type) + (doc.date ? " · " + esc(doc.date) : "") +
+        (doc.attachments && doc.attachments.length ? " · 📎 " + doc.attachments.length + " attachment(s): " + esc(doc.attachments.map((a) => a.name).join(", ")) : "") +
         (doc.notes ? " · " + esc(doc.notes) : "") + "</div></div>" +
         '<button type="button" class="ghost-btn" data-action="edit-record" data-kind="documents" data-pet="' +
         pet.id + '" data-record="' + doc.id + '">Edit</button></div>').join("")
@@ -899,13 +925,17 @@
     route.petId = pet.id;
     return switcherHtml(pet.id) +
       '<p class="muted">One-page summary for a pet sitter, boarding kennel, or emergency clinic. ' +
-      "Keep records current so this stays trustworthy.</p>" +
+      "For a clinic visit, export the full vet record PDF (free): profile, allergies, " +
+      "medicines, vaccinations, weight, feeding, appointments, documents with embedded " +
+      "JPEG attachments, and expenses. Keep records current so both stay trustworthy.</p>" +
       '<div class="emergency-sheet" id="emergencySheet">' +
       esc(C.emergencySummary(pet, C.todayStr())) + "</div>" +
       '<p class="no-print btn-row mt16">' +
       '<button type="button" class="primary-btn" data-action="emergency-copy">Copy summary</button>' +
       '<button type="button" class="ghost-btn" data-action="emergency-download">Download text file</button>' +
-      '<button type="button" class="ghost-btn" data-action="emergency-print">Print</button></p>' +
+      '<button type="button" class="ghost-btn" data-action="emergency-print">Print</button>' +
+      '<button type="button" class="primary-btn" data-action="export-pdf" data-pet="' + pet.id + '">Download vet record PDF</button>' +
+      '<button type="button" class="ghost-btn" data-action="export-ics" data-pet="' + pet.id + '">Calendar (.ics)</button></p>' +
       disclaimerHtml();
   }
   function viewGuide() {
@@ -952,12 +982,20 @@
       "backup of the previous data on this device.</p>" +
       autoBackupHtml() + storageUsageHtml() + "</div>" +
 
+      '<div class="card"><h3>Calendar export (free)</h3><p class="muted">Export scheduled ' +
+      "appointments and vaccination due dates for every pet as one standard .ics file " +
+      "for your calendar app, with reminders. Generated on this device; nothing is uploaded.</p>" +
+      '<button type="button" class="primary-btn" data-action="export-ics-all">Export calendar (.ics)</button></div>' +
+
       '<div class="card"><h3>PetForge Pro ' + (pro ? '<span class="pro-badge">ACTIVE</span>' : "") + "</h3>" +
       '<p class="muted">The free version is complete for record keeping: up to ' + C.LIMITS.pets +
       " pets, vaccines, medicines, weight, feeding, appointments, health, documents, expenses, " +
-      "reminders, search, backup, and emergency summaries.</p>" +
-      "<p class=\"muted\">Pro is planned to add multi-device sync, family sharing, vet-ready PDF " +
-      "reports, and priority support. When Pro is available through official A.R.J channels, " +
+      "reminders, search, backup, emergency summaries, vet record PDF, care plan " +
+      "templates, record attachments, and calendar (.ics) export.</p>" +
+      "<p class=\"muted\">Pro is planned to add multi-device sync, family sharing, " +
+      "and priority support. The vet record PDF, care templates, attachments, and " +
+      "calendar export are free in this version, with no paywall. " +
+      "When Pro is available through official A.R.J channels, " +
       "activate it here with the license key you receive. No Pro checkout is configured; " +
       "this build contains no payment processing and never asks for card details. " +
       "To support A.R.J, use the coffee (donate) icon at the top of Settings " +
@@ -978,7 +1016,7 @@
       "and record stored on this device. Export a backup first if you may need them.</p>" +
       '<button type="button" class="danger-btn" data-action="clear-data">Delete all data</button></div>' +
       "</div><br>" + disclaimerHtml() +
-      '<p class="small faint">PetForge · FORGE · by A.R.J · ' +
+      '<p class="small faint">PetForge · FORGE · ' +
       "Proprietary A.R.J License. Works offline; data stays on this device.</p>";
   }
 
@@ -1153,9 +1191,20 @@
       return '<div class="field">' + label + '<textarea id="' + id + '" name="' +
         field.name + '" maxlength="4000">' + esc(value || "") + "</textarea></div>";
     }
+    if (field.type === "attachments") {
+      return '<div class="field">' + label +
+        '<input type="file" id="' + id + '" data-attachments-input multiple ' +
+        'accept="image/png,image/jpeg,image/webp,image/gif">' +
+        '<div class="attachment-list" data-attachment-list></div>' +
+        '<p class="small faint">Up to ' + C.LIMITS.attachmentsPerRecord +
+        ' scanned/photo attachments on this record (' +
+        C.LIMITS.attachmentsPerPet + ' per pet). JPG, PNG, WebP, or GIF; ' +
+        'reduced automatically to save storage and included in backups. ' +
+        'JPEG attachments are embedded in the vet record PDF.</p></div>';
+    }
     if (field.type === "photo") {
       return '<div class="field">' + label +
-        '<input type="file" id="' + id + '" accept="image/png,image/jpeg,image/webp,image/gif">' +
+        '<input type="file" data-photo-input id="' + id + '" accept="image/png,image/jpeg,image/webp,image/gif">' +
         '<input type="hidden" name="' + field.name + '" value="">' +
         (value ? '<img class="photo-preview" data-photo-preview src="' + value + '" alt="">' : "") +
         '<p><button type="button" class="ghost-btn" data-remove-photo' +
@@ -1179,6 +1228,9 @@
     let photoValue = config.values.photo || "";
     let photoPending = false; // a chosen photo is still being reduced
     let photoGeneration = 0; // stale reductions must not overwrite newer picks
+    let attachmentsValue = (config.values.attachments || []).map((a) =>
+      ({ id: a.id, name: a.name, photo: a.photo }));
+    let attachmentPending = 0;
     const rows = [];
     for (let i = 0; i < config.fields.length; i++) {
       const f = config.fields[i];
@@ -1213,7 +1265,7 @@
           closeModal(true); closeModal(true); config.onDelete();
         });
     });
-    const photoInput = form.querySelector('input[type="file"]');
+    const photoInput = form.querySelector('[data-photo-input]');
     const removePhotoBtn = form.querySelector("[data-remove-photo]");
     if (removePhotoBtn) removePhotoBtn.addEventListener("click", () => {
       photoGeneration++; photoPending = false;
@@ -1246,6 +1298,56 @@
         });
       });
     }
+    const attachmentsInput = form.querySelector("[data-attachments-input]");
+    const attachmentList = form.querySelector("[data-attachment-list]");
+    function renderAttachments() {
+      if (!attachmentList) return;
+      attachmentList.innerHTML = attachmentsValue.map((a, i) =>
+        '<div class="attachment-item">' +
+        (a.photo ? '<img loading="lazy" decoding="async" src="' + a.photo +
+          '" alt="" class="doc-thumb">' : '<span class="doc-icon" aria-hidden="true">⏳</span>') +
+        '<span class="grow">' + esc(a.name) + (a.pending ? " (preparing…)" : "") +
+        '</span><button type="button" class="ghost-btn" data-remove-attachment="' +
+        i + '">Remove</button></div>').join("");
+      attachmentList.querySelectorAll("[data-remove-attachment]").forEach((b) =>
+        b.addEventListener("click", () => {
+          const removed = attachmentsValue.splice(+b.dataset.removeAttachment, 1)[0];
+          if (removed && removed.pending) attachmentPending--;
+          dirty = true; renderAttachments();
+        }));
+    }
+    renderAttachments();
+    if (attachmentsInput) attachmentsInput.addEventListener("change", () => {
+      const files = Array.from(attachmentsInput.files || []);
+      attachmentsInput.value = "";
+      if (!files.length) return;
+      const room = C.LIMITS.attachmentsPerRecord - attachmentsValue.length;
+      if (files.length > room) {
+        showError("This record can hold at most " +
+          C.LIMITS.attachmentsPerRecord + " attachments; remove one or " +
+          "choose at most " + Math.max(0, room) + " more. Nothing was added.");
+        return;
+      }
+      dirty = true;
+      for (const file of files) {
+        const entry = { id: C.uid("att"),
+          name: String(file.name || "Attachment").slice(0, 60), photo: "",
+          pending: true };
+        attachmentsValue.push(entry);
+        attachmentPending++;
+        downscalePhoto(file, 1280, (dataUrl, error) => {
+          if (!attachmentsValue.includes(entry)) return; // removed while preparing
+          attachmentPending--;
+          entry.pending = false;
+          if (error) {
+            attachmentsValue = attachmentsValue.filter((a) => a !== entry);
+            showError(error + " (" + entry.name + ")");
+          } else entry.photo = dataUrl;
+          renderAttachments();
+        });
+      }
+      renderAttachments();
+    });
     function showError(message) {
       const box = el.querySelector("[data-error]");
       box.textContent = message; box.hidden = false;
@@ -1253,15 +1355,25 @@
     }
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      if (photoPending) {
+      if (photoPending || attachmentPending > 0) {
         // Saving now would silently keep the old/no photo while the
         // chosen one is still being reduced.
-        showError("Photo is still being prepared. Wait a moment, then save again.");
+        showError("A photo or attachment is still being prepared. Wait a moment, then save again.");
         return;
       }
       const values = {};
       for (const f of config.fields) {
         if (f.type === "photo") { values[f.name] = photoValue; continue; }
+        if (f.type === "attachments") {
+          const photos = attachmentsValue.filter((a) => a.photo).map((a) => a.photo);
+          if (new Set(photos).size !== photos.length) {
+            showError("The same attachment was added twice. Remove the duplicate, then save.");
+            return;
+          }
+          values[f.name] = attachmentsValue.filter((a) => a.photo)
+            .map((a) => ({ id: a.id, name: a.name, photo: a.photo }));
+          continue;
+        }
         const input = form.elements[f.name];
         if (!input) continue;
         values[f.name] = f.type === "checkbox" ? input.checked : input.value.trim();
@@ -1455,6 +1567,8 @@
         { name: "clinic", label: "Clinic", maxlength: 120, half: true },
         { name: "status", label: "Status", type: "select",
           options: ["scheduled", "done", "cancelled"], half: true },
+        { name: "repeatDays", label: "Repeat every (days, 0 = once)",
+          type: "number", min: 0, max: 730, step: 1, half: true },
         { name: "reason", label: "Reason", maxlength: 300 },
         { name: "notes", label: "Notes", type: "textarea" } ] },
       conditions: { label: "allergy / condition", fields: [
@@ -1468,7 +1582,6 @@
         { name: "title", label: "Title", required: true, maxlength: 120 },
         { name: "type", label: "Type", maxlength: 60, placeholder: "Certificate, Insurance, Lab result…", half: true },
         { name: "date", label: "Date", type: "date", half: true },
-        { name: "photo", label: "Photo of document (optional)", type: "photo" },
         { name: "notes", label: "Notes", type: "textarea" } ] },
       expenses: { label: "expense", fields: [
         { name: "date", label: "Date", type: "date", required: true, half: true },
@@ -1484,19 +1597,20 @@
     const isNew = !record;
     const today = C.todayStr();
     const values = Object.assign({
-      date: today, dateGiven: today, startDate: today, times: "08:00",
-      everyDays: 1, active: true, status: "scheduled", type: "allergy",
-      severity: "moderate", category: "Veterinary", photo: ""
+      date: today, dateGiven: "", startDate: today, times: "08:00",
+      everyDays: 1, active: true, status: "scheduled", repeatDays: 0, type: "allergy",
+      severity: "moderate", category: "Veterinary", photo: "", attachments: []
     }, record || {});
     if (record && Array.isArray(record.times)) values.times = record.times.join(", ");
     if (kind === "weights" && record)
       values.weightValue = state.settings.weightUnit === "lb"
         ? Math.round(C.kgToLb(record.kg) * 100) / 100 : record.kg;
     openForm({
-      photoMaxDim: kind === "documents" ? 1280 : 640,
       title: (isNew ? "Add " : "Edit ") + schema.label + " · " + pet.name,
       saveLabel: isNew ? "Add" : "Save",
-      values, fields: schema.fields,
+      values, fields: schema.fields.concat([
+        { name: "attachments", label: "Scanned / photo attachments (optional)",
+          type: "attachments" }]),
       onSave: (v) => {
         if (isNew && pet[kind].length >= C.LIMITS.recordsPerPet)
           return "This pet already has the maximum " + C.LIMITS.recordsPerPet +
@@ -1511,6 +1625,11 @@
             return "Repeat interval must be a whole number of days, 1 to 365.";
           if (v.stock !== "" && (!Number.isInteger(Number(v.stock)) || Number(v.stock) < 0))
             return "Doses remaining must be a whole number, zero or more.";
+        }
+        if (kind === "appointments") {
+          const rep = Number(v.repeatDays);
+          if (!Number.isInteger(rep) || rep < 0 || rep > 730)
+            return "Repeat interval must be a whole number of days, 0 to 730.";
         }
         if (kind === "weights" && v.date > C.todayStr())
           return "Weigh-in date cannot be in the future.";
@@ -1553,22 +1672,52 @@
         if (isNew && livePet[kind].length >= C.LIMITS.recordsPerPet)
           return "This pet already has the maximum " + C.LIMITS.recordsPerPet +
             " records of this type. Export a backup before removing old ones.";
-        const probe = C.sanitizePet(Object.assign({}, livePet,
-          { [kind]: [data] }));
-        const clean = probe && probe[kind][0];
+        // Sanitize the record alone: probing through the whole pet let
+        // the per-pet attachment budget trim this record's attachments
+        // on a routine edit when earlier kinds filled the budget.
+        const clean = C.sanitizeRecord(kind, data);
         if (!clean) return "Some values are not valid. Please check the form.";
         const liveRecord = isNew ? null
           : livePet[kind].find((r) => r.id === record.id);
         if (!isNew && !liveRecord)
           return "This record no longer exists, so nothing was saved.";
+        const attTotal = C.attachmentCount(livePet) -
+          (liveRecord && liveRecord.attachments ? liveRecord.attachments.length : 0) +
+          clean.attachments.length;
+        if (attTotal > C.LIMITS.attachmentsPerPet)
+          return "This pet already has the maximum " +
+            C.LIMITS.attachmentsPerPet + " attachments. Remove an old " +
+            "attachment first; nothing was saved.";
         const budgetError = exportBudgetError(
           C.byteLength(JSON.stringify(clean)) -
           (liveRecord ? C.byteLength(JSON.stringify(liveRecord)) : 0));
         if (budgetError) return budgetError;
         if (isNew) livePet[kind].push(clean);
         else livePet[kind][livePet[kind].indexOf(liveRecord)] = clean;
+        let nextAppt = null, nextWarning = "";
+        if (kind === "appointments" && !isNew && liveRecord &&
+            liveRecord.status === "scheduled" && clean.status === "done" &&
+            clean.repeatDays > 0) {
+          if (livePet.appointments.length >= C.LIMITS.recordsPerPet)
+            nextWarning = " Next occurrence was NOT scheduled: this pet " +
+              "already has the maximum " + C.LIMITS.recordsPerPet +
+              " appointments. Remove old ones, then add it manually.";
+          else {
+            nextAppt = C.nextRecurringAppointment(clean, C.todayStr());
+            if (nextAppt && C.attachmentCount(livePet) +
+                nextAppt.attachments.length > C.LIMITS.attachmentsPerPet) {
+              nextAppt.attachments = [];
+              nextWarning = " Its attachments were not copied: this pet " +
+                "is at the " + C.LIMITS.attachmentsPerPet +
+                "-attachment limit.";
+            }
+            if (nextAppt) livePet.appointments.push(nextAppt);
+          }
+        }
         const savedRecord = save(); render();
-        if (savedRecord) toast("Saved.");
+        if (savedRecord) toast((nextAppt
+          ? "Saved. Next reminder scheduled for " + nextAppt.date + "."
+          : "Saved.") + nextWarning);
         else if (lastSaveFailure === "conflict")
           return "Data changed in another tab and was reloaded here. " +
             "Your entries are still in this form; save again to " +
@@ -1605,9 +1754,18 @@
       // A late callback for an export that already timed out must not
       // be mistaken for the result of a newer export.
       staleExportCallbacks--;
-      if (!exportBusy)
+      if (!exportBusy) {
         toast(ok ? "The earlier export finished saving."
           : "The earlier export was not saved (cancelled or write failed).");
+      } else {
+        // Ambiguous: this may be the timed-out export's late callback
+        // or the current export's result. Never stay busy forever:
+        // unblock and say the result is unknown.
+        exportBusy = false; pendingExportMessage = "";
+        pendingExportDone = null;
+        toast("Export result unknown: check whether the file was " +
+          "saved before exporting again.");
+      }
       return;
     }
     if (!exportBusy) return; // stray callback: never claim a save
@@ -1620,20 +1778,36 @@
     } else toast("File was not saved (cancelled or write failed).");
     pendingExportMessage = "";
   };
-  function download(filename, text, type, successMessage, onComplete) {
+  function download(filename, text, type, successMessage, onComplete, options) {
+    const isBase64 = !!(options && options.base64);
     const mime = type || "application/json";
     const done = successMessage || "File saved.";
     if (exportBusy) { toast("Finish the current export first."); return; }
+    if (isBase64 && (typeof text !== "string" || text.length % 4 !== 0 ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(text))) {
+      // Corrupt base64 (e.g. padding mid-string) would be truncated
+      // by the Android decoder while still reporting success.
+      toast("Export failed: the file could not be encoded, so " +
+        "nothing was saved.");
+      return;
+    }
     const bridge = (window.PetForgeNative && window.PetForgeNative.saveText)
       ? window.PetForgeNative
       : (window.ArjoNativeSave && window.ArjoNativeSave.saveText)
         ? window.ArjoNativeSave : null;
+    if (bridge && isBase64 && !bridge.saveBase64) {
+      // A text-only save bridge would corrupt a binary PDF; refuse
+      // honestly instead of writing a broken file.
+      toast("PDF export is unavailable in this build, so no file was saved.");
+      return;
+    }
     if (bridge) {
       exportBusy = true;
       pendingExportMessage = done;
       pendingExportDone = onComplete || null;
       try {
-        bridge.saveText(filename, mime, text);
+        if (isBase64) bridge.saveBase64(filename, mime, text);
+        else bridge.saveText(filename, mime, text);
         // Safety net: never stay busy forever if a shell drops the
         // callback, but say the result is unknown instead of
         // silently clearing it, and swallow its late callback.
@@ -1666,12 +1840,23 @@
           .catch(() => {});
         lastSharedTemp = "";
       }
-      fs.writeFile({ path: filename, data: text, directory: "CACHE",
-          encoding: "utf8" })
-        .then((written) => share.share({ title: filename,
-          files: [written.uri] }))
+      let capSettled = false;
+      const capTimeout = later(() => {
+        if (capSettled) return;
+        capSettled = true;
+        exportBusy = false;
+        toast("Export result unknown: PetForge did not hear back. " +
+          "Check whether the file was saved before exporting again.");
+      }, 300000);
+      fs.writeFile(isBase64
+          ? { path: filename, data: text, directory: "CACHE" }
+          : { path: filename, data: text, directory: "CACHE",
+              encoding: "utf8" })
+        .then((written) => capSettled ? null
+          : share.share({ title: filename, files: [written.uri] }))
         .then((result) => {
-          if (result && result.completed === false) {
+          if (capSettled || !result) return; // timed out already
+          if (result.completed === false) {
             toast("Share cancelled. No file was saved; the temporary " +
               "copy is being removed.");
             return;
@@ -1687,6 +1872,7 @@
           if (onComplete) onComplete();
         })
         .catch((e) => {
+          if (capSettled) return; // timed out already
           const msg = String((e && e.message) || e || "");
           toast(/cancel/i.test(msg)
             ? "Share cancelled. No file was saved; the temporary " +
@@ -1694,6 +1880,9 @@
             : "Export failed. Please try again.");
         })
         .finally(() => {
+          if (capSettled) return; // timeout already unblocked
+          capSettled = true;
+          clearTimeout(capTimeout);
           exportBusy = false;
           // Cancel/failure: remove the temporary copy. A completed
           // share keeps it until the next export, because the
@@ -1710,7 +1899,16 @@
       toast("Export is unavailable in this build, so no file was saved.");
       return;
     }
-    const blob = new Blob([text], { type: mime });
+    let blob;
+    if (isBase64) {
+      const bin = atob(text);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 32768) {
+        const chunk = bin.slice(i, i + 32768);
+        for (let j = 0; j < chunk.length; j++) bytes[i + j] = chunk.charCodeAt(j);
+      }
+      blob = new Blob([bytes], { type: mime });
+    } else blob = new Blob([text], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url; a.download = filename;
@@ -1892,6 +2090,66 @@
       const input = $("#importFile");
       if (input) input.click();
     }
+    else if (action === "export-pdf" && pet) {
+      const totalRecords = C.RECORD_KINDS.reduce(
+        (n, kind) => n + pet[kind].length, 0);
+      if (totalRecords > 8000) {
+        toast("This pet has over 8,000 records, so a PDF would be too " +
+          "large to build reliably on this device. Export a backup " +
+          "instead, or remove old records first. No file was saved.");
+        return;
+      }
+      try {
+        const pdf = C.buildVetPdf(pet, { today: C.todayStr(),
+          settings: state.settings });
+        const slug = pet.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "") || "pet";
+        download("petforge-vet-record-" + slug + ".pdf", pdf.base64,
+          "application/pdf",
+          "Vet record PDF saved." +
+          (pdf.replacedChars ? " Some characters could not be shown in " +
+            "the PDF font and were replaced; the exact text remains in " +
+            "PetForge and in backups." : "") +
+          (pdf.skippedImages ? " " + pdf.skippedImages +
+            " attachment(s) are listed in the PDF but not embedded." : ""),
+          null, { base64: true });
+      } catch (err) {
+        toast("The PDF could not be created, so no file was saved.");
+      }
+    }
+    else if ((action === "export-ics" && pet) || action === "export-ics-all") {
+      const pets = action === "export-ics-all" ? state.pets : [pet];
+      const ics = C.buildIcs(pets, {});
+      if (!ics.count) {
+        toast("No scheduled appointments or vaccination due dates to export yet.");
+        return;
+      }
+      const slug = action === "export-ics-all" ? "all-pets"
+        : pet.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "") || "pet";
+      download("petforge-calendar-" + slug + ".ics", ics.text,
+        "text/calendar", "Calendar file saved." +
+        (ics.truncated ? " " + ics.truncated +
+          " older event(s) were left out to keep the file usable." : ""));
+    }
+    else if ((action === "template-add" || action === "template-add-all") && pet) {
+      const livePet = petById(pet.id);
+      if (!livePet) return;
+      const ids = action === "template-add-all"
+        ? C.careTemplates(livePet, C.todayStr()).filter((t) => !t.planned)
+            .map((t) => t.id)
+        : [btn.dataset.template];
+      const snapshot = snapshotState();
+      let added = 0;
+      for (const id of ids) {
+        const rec = C.buildTemplateAppointment(livePet, id, C.todayStr());
+        if (rec) { livePet.appointments.push(rec); added++; }
+      }
+      if (!added) { toast("That reminder is already planned."); return; }
+      const savedTpl = save(); render();
+      toastUndoOrWarn(savedTpl, added + " care reminder(s) added. " +
+        "Confirm timing with your veterinarian.", snapshot);
+    }
     else if (action === "emergency-copy" && pet) {
       const text = C.emergencySummary(pet, C.todayStr());
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -2026,8 +2284,10 @@
           state = keepDeviceLicense(result.state);
           route.petId = state.pets[0] ? state.pets[0].id : null;
           let saved = save();
+          let storedNow = null;
+          try { storedNow = localStorage.getItem(STORE_KEY); } catch (e) {}
           if (!saved && backedUp && lastSaveFailure === "quota" &&
-              localStorage.getItem(STORE_KEY) === lastKnownRaw) {
+              storedNow === lastKnownRaw) {
             // Quota only: on a multi-tab conflict lastKnownRaw already
             // points at the other tab's newer bytes, and retrying here
             // would overwrite them; on other failures deleting the

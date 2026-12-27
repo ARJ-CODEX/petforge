@@ -1,6 +1,6 @@
 /* PetForge offline shell. Copyright (c) A.R.J. All rights reserved. */
 "use strict";
-const CACHE = "petforge-v9";
+const CACHE = "petforge-v10";
 const CORE = ["./", "index.html", "arj-home.webp", "arj-donate.webp", "style.css", "core.js", "guide.js", "app.js",
   "locale-en.js", "manifest.webmanifest"];
 const OPTIONAL = ["icon.svg", "icon-192.png", "icon-512.png",

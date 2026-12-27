@@ -1,15 +1,15 @@
 # PetForge User Guide
 
-By A.R.J. The same guide is available inside the app (Guide in the menu).
+The same guide is available inside the app (Guide in the menu).
 
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.1.3 (2026-12-26)
+**Current version:** 1.2.0 (2026-12-27)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/petforge/releases) (tag `v1.1.3`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/petforge/releases) (tag `v1.2.0`)
 
-Version 1.1.3 is a native Android release by A.R.J. Download `PetForge-1.1.3-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.2.0 is a native Android release. Download `PetForge-1.2.0-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 ### Verify before installing
 
@@ -79,7 +79,7 @@ Appointments: title, date, time, clinic, and reason. Mark them Done or Cancelled
 
 Health: record allergies (with severity) and ongoing conditions. These appear at the top of the emergency summary.
 
-Documents: keep notes about certificates, insurance, lab results, and similar papers, with an optional photo of the document. Keep originals safe; a photo is a convenience copy.
+Documents: keep notes about certificates, insurance, lab results, and similar papers, with scanned/photo attachments. Keep originals safe; a photo is a convenience copy.
 
 Expenses: log costs by category. PetForge totals this month, this year, all time, and per category. Choose your currency in Settings.
 
@@ -101,11 +101,20 @@ Import backup reads a PetForge backup file, validates every record, and shows a 
 
 Because data lives on the device, export a backup before changing phones or reinstalling. Clearing the app's storage deletes local records.
 
+## Vet record PDF, care templates, attachments, and calendar export
+
+All four are free and work fully offline, with no account and no upload.
+
+- **Vet record PDF:** on a pet page or the Emergency view, tap Vet record PDF. PetForge builds a real PDF on the device with the full record: profile and microchip, allergies and conditions, medicines with adherence, vaccinations, weight history, feeding, appointments, documents, and expenses. JPEG attachments are embedded (up to 12 pages of images; any others are listed by name so nothing is silently missing). On Android, choose where to save or share it; PetForge confirms only after the save or share completes and says plainly if you cancel. Characters the PDF font cannot show are replaced and PetForge tells you; the exact text remains in the app and in backups.
+- **Care plan templates:** each pet's Overview suggests reminders for its species and age stage (young, adult, or senior). Add one, or add all, and PetForge creates ordinary appointment reminders with undo. Templates are suggestions to discuss with your veterinarian, not a medical schedule; they never create vaccination or medicine records. Template reminders repeat on their interval: marking one done schedules the next, and calendar export carries the repeat rule.
+- **Attachments:** every record form accepts up to 3 scanned/photo attachments (90 per pet). Images are reduced automatically to protect storage, are searchable by file name, appear as a paperclip count on the record, and are included in backup export and import. A document photo from an older version becomes its first attachment automatically. Keep originals safe; an attachment is a convenience copy.
+- **Calendar export:** export one pet's calendar from its page, or every pet's from Settings, as a standard .ics file. It contains scheduled appointments and vaccination due dates with reminders, in your local time, ready for your calendar app. If there is nothing to export, PetForge says so instead of creating an empty file.
+
 ## PetForge Pro
 
-The free version is complete for record keeping: up to 60 pets, vaccines, medicines, weight, feeding, appointments, health, documents, expenses, reminders, search, backup, and emergency summaries.
+The free version is complete for record keeping: up to 60 pets, vaccines, medicines, weight, feeding, appointments, health, documents, expenses, reminders, search, backup, emergency summaries, vet record PDF, care templates, record attachments, and calendar export.
 
-Pro is planned to add multi-device sync, family sharing, vet-ready PDF reports, and priority support. When Pro is available through official A.R.J channels, you activate it in Settings with the license key you receive. No Pro checkout is configured; this build contains no payment processing and will never ask for card details. To support A.R.J, use the coffee (donate) icon at the top of Settings on phones, or in the side menu on larger screens, which opens the official donate page: https://arj-donate.pages.dev. Only trust donation details on that official page.
+The vet record PDF, care templates, attachments, and calendar export are free, with no paywall. Pro is planned to add multi-device sync, family sharing, and priority support. When Pro is available through official A.R.J channels, you activate it in Settings with the license key you receive. No Pro checkout is configured; this build contains no payment processing and will never ask for card details. To support A.R.J, use the coffee (donate) icon at the top of Settings on phones, or in the side menu on larger screens, which opens the official donate page: https://arj-donate.pages.dev. Only trust donation details on that official page.
 
 ## Navigation and accessibility
 
@@ -125,7 +134,7 @@ Notifications do not arrive: allow notifications for PetForge in your device set
 
 ## About
 
-PetForge is a FORGE application by A.R.J. Official home: github.com/ARJ-CODEX. Proprietary A.R.J License; all rights reserved.
+PetForge is a FORGE application. Official home: github.com/ARJ-CODEX. Proprietary A.R.J License; all rights reserved.
 
 ## Bug reports and contributor credit
 

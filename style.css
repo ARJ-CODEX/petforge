@@ -387,3 +387,7 @@ body:has(.modal-backdrop,.modal-back,.sheet-back,.overlay,.arj-guide-backdrop,.a
   #app{display:block}
   #main{overflow:visible;padding-bottom:0}
 }
+/* attachments */
+.attachment-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.attachment-item{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:8px;background:var(--panel)}
+.attachment-item .grow{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}

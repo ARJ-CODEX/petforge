@@ -36,7 +36,7 @@ function createWindow() {
     if (!url.startsWith(appDirUrl + "/")) event.preventDefault();
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\/github\.com\/ARJ-CODEX(\/|$)/.test(url))
+    if (/^https:\/\/(github\.com\/ARJ-CODEX|arj-apps\.pages\.dev|arj-donate\.pages\.dev)(\/|$)/.test(url))
       shell.openExternal(url);
     return { action: "deny" };
   });

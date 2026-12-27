@@ -11,11 +11,12 @@ test("Android and Windows build workflows are configured", () => {
   const android = read(".github/workflows/android.yml");
   const windows = read(".github/workflows/windows.yml");
   assert.match(android, /cap add android/);
-  assert.match(android, /assembleDebug/);
+  assert.match(android, /assembleRelease/);
+  assert.match(android, /SHA256SUMS/);
   assert.match(android, /upload-artifact/);
   assert.match(windows, /windows-latest/);
   assert.match(windows, /upload-artifact/);
-  assert.doesNotMatch(android + windows, /secrets\./, "no signing secret is required to build");
+  assert.match(android, /secrets\.ANDROID_KEYSTORE_B64/, "release signing secret required");
 });
 
 test("no placeholder or fake-payment UI is shipped", () => {
