@@ -24,7 +24,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
       - name: Install mobile dependencies
         working-directory: mobile
         run: npm ci
@@ -53,14 +52,18 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_B64:-}" ]; then
+            if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+              echo "refusing to publish an unsigned APK: ANDROID_KEYSTORE_B64 secret is missing" >&2
+              exit 1
+            fi
+            echo "ANDROID_KEYSTORE_B64 is not configured; skipping signing for this non-tag test build."
+            exit 0
+          fi
           BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)"
           ZAPALIGN="$BUILD_TOOLS/zipalign"
           APKSIGNER="$BUILD_TOOLS/apksigner"
           KEYSTORE="mobile/android/app/petforge-release.keystore"
-          if [ -z "${ANDROID_KEYSTORE_B64:-}" ]; then
-            echo "refusing to publish an unsigned APK: ANDROID_KEYSTORE_B64 secret is missing" >&2
-            exit 1
-          fi
           printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$KEYSTORE"
           APK_IN="$(ls mobile/android/app/build/outputs/apk/release/*.apk | head -n1)"
           "$ZAPALIGN" -f -p 4 "$APK_IN" PetForge-aligned.apk
@@ -73,11 +76,20 @@ jobs:
           rm -f "$KEYSTORE" PetForge-aligned.apk
       - name: Checksums
         run: |
-          sha256sum "PetForge-$(node -p 'require("./package.json").version')-android.apk" > SHA256SUMS
+          set -euo pipefail
+          if [ -f "PetForge-$(node -p 'require("./package.json").version')-android.apk" ]; then
+            sha256sum "PetForge-$(node -p 'require("./package.json").version')-android.apk" > SHA256SUMS
+          else
+            APK_IN="$(ls mobile/android/app/build/outputs/apk/release/*.apk | head -n1)"
+            cp "$APK_IN" PetForge-unsigned-test-build.apk
+            sha256sum PetForge-unsigned-test-build.apk > SHA256SUMS
+            echo "No signing key configured: artifact is an unsigned test build, not a release APK."
+          fi
           cat SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: PetForge-android-apk
           path: |
             PetForge-*-android.apk
+            PetForge-unsigned-test-build.apk
             SHA256SUMS

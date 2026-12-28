@@ -15,7 +15,6 @@ coverage/
 *.pem
 *.key
 *secret*
-release/
 *.apk
 *.aab
 *.exe
