@@ -24,6 +24,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - uses: android-actions/setup-android@v3
       - name: Install mobile dependencies
         working-directory: mobile
         run: npm ci
@@ -41,26 +42,39 @@ jobs:
             cp icon-512.png "$dir/ic_launcher.png"
             cp icon-512.png "$dir/ic_launcher_round.png"
           done
-      - name: Restore release keystore
+      - name: Build release APK
+        working-directory: mobile/android
+        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+      - name: Sign release APK
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > mobile/android/app/petforge-release.keystore
-          printf 'storePassword=%s
-keyPassword=%s
-keyAlias=%s
-storeFile=petforge-release.keystore
-'             "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_PASSWORD" "$ANDROID_KEY_ALIAS" > mobile/android/keystore.properties
-      - name: Build release APK
-        working-directory: mobile/android
-        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
-      - name: Name release APK and checksum
+          set -euo pipefail
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)"
+          ZAPALIGN="$BUILD_TOOLS/zipalign"
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+          KEYSTORE="mobile/android/app/petforge-release.keystore"
+          if [ -z "${ANDROID_KEYSTORE_B64:-}" ]; then
+            echo "refusing to publish an unsigned APK: ANDROID_KEYSTORE_B64 secret is missing" >&2
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$KEYSTORE"
+          APK_IN="$(ls mobile/android/app/build/outputs/apk/release/*.apk | head -n1)"
+          "$ZAPALIGN" -f -p 4 "$APK_IN" PetForge-aligned.apk
+          "$APKSIGNER" sign --ks "$KEYSTORE" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" --key-pass "pass:$ANDROID_KEY_PASSWORD" --out "PetForge-$(node -p 'require("./package.json").version')-android.apk" PetForge-aligned.apk
+          "$APKSIGNER" verify --verbose "PetForge-$(node -p 'require("./package.json").version')-android.apk"
+          if ! unzip -l "PetForge-$(node -p 'require("./package.json").version')-android.apk" >/dev/null; then
+            echo "refusing to publish an unsigned APK: output is not a valid APK" >&2
+            exit 1
+          fi
+          rm -f "$KEYSTORE" PetForge-aligned.apk
+      - name: Checksums
         run: |
-          cp mobile/android/app/build/outputs/apk/release/app-release.apk "PetForge-$(node -p "require('./package.json').version")-android.apk"
-          sha256sum "PetForge-$(node -p "require('./package.json').version")-android.apk" > SHA256SUMS
+          sha256sum "PetForge-$(node -p 'require("./package.json").version')-android.apk" > SHA256SUMS
+          cat SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: PetForge-android-apk
